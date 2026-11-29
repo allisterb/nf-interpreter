@@ -4032,6 +4032,10 @@ typedef enum Events
     Event_RmtRx             = 0x00020000,
     Event_EspNow            = 0x00040000,
     Event_Camera            = 0x00080000,
+#if defined(NANOCLR_QNX_IPC)
+    // qflat: QNX message passing (SYSTEM_EVENT_FLAG_QNX_IPC)
+    Event_QnxIpc            = 0x00100000,
+#endif
     Event_AppDomain         = 0x02000000,
     Event_Socket            = 0x20000000,
     Event_IdleCPU           = 0x40000000,

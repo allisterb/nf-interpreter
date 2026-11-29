@@ -34,4 +34,10 @@ void QnxTimer_EndWait();
 // Wakes a thread inside WaitUntil, if any. Called by Events_Set.
 void QnxTimer_Wake();
 
+#if defined(NANOCLR_QNX_IPC)
+// Ends the running thread's quantum now, as if its timer had expired; between quanta (and not idle), ends the next
+// one as soon as it is armed. Any thread. For QNX message passing (NANO_POSIX_QNX_IPC).
+void QnxTimer_EndQuantum();
+#endif
+
 uint64_t QnxTimer_NowNs();

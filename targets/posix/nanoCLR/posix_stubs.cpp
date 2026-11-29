@@ -117,6 +117,9 @@ extern const CLR_RT_NativeAssemblyData g_CLR_AssemblyNative_System_Net;
 #if defined(NANOCLR_GC_NOGC_REGION)
 extern const CLR_RT_NativeAssemblyData g_CLR_AssemblyNative_QFlat_Device;
 #endif
+#if defined(NANOCLR_QNX_IPC)
+extern const CLR_RT_NativeAssemblyData g_CLR_AssemblyNative_QFlat_Qnx;
+#endif
 
 const CLR_RT_NativeAssemblyData *g_CLR_InteropAssembliesNativeData[] = {
     &g_CLR_AssemblyNative_mscorlib,
@@ -138,6 +141,9 @@ const CLR_RT_NativeAssemblyData *g_CLR_InteropAssembliesNativeData[] = {
 #endif
 #if defined(NANOCLR_GC_NOGC_REGION)
     &g_CLR_AssemblyNative_QFlat_Device,
+#endif
+#if defined(NANOCLR_QNX_IPC)
+    &g_CLR_AssemblyNative_QFlat_Qnx,
 #endif
     nullptr,
 };

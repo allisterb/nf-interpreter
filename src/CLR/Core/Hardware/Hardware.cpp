@@ -178,6 +178,13 @@ void CLR_HW_Hardware::ProcessActivity()
         eventsCLR |= Event_Camera;
     }
 
+#if defined(NANOCLR_QNX_IPC)
+    if (events & SYSTEM_EVENT_FLAG_QNX_IPC)
+    {
+        eventsCLR |= Event_QnxIpc;
+    }
+#endif
+
     if (events & SYSTEM_EVENT_FLAG_ONEWIRE_MASTER)
     {
         eventsCLR |= Event_OneWireHost;

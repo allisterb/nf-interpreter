@@ -55,6 +55,9 @@ namespace
         pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
         uint64_t deadlineNs = 0; // absolute CLOCK_MONOTONIC; 0 = disarmed
         bool *flag = nullptr;    // quantum only: set at the deadline
+#if defined(NANOCLR_QNX_IPC)
+        std::atomic<bool> endPending{false}; // quantum only: QnxTimer_EndQuantum with no quantum armed
+#endif
     };
 
     // Written once by Setup, before the receiver thread exists.
@@ -277,6 +280,15 @@ bool QnxTimer_SetQuantum(bool *flag, uint64_t deadlineNs)
 
     pthread_mutex_lock(&s_quantum.lock);
     s_quantum.flag = flag;
+#if defined(NANOCLR_QNX_IPC)
+    if (flag != nullptr && s_quantum.endPending.load(std::memory_order_relaxed) &&
+        s_quantum.endPending.exchange(false, std::memory_order_relaxed))
+    {
+        // QnxTimer_EndQuantum came between quanta: a deadline already passed fires at once.
+        deadlineNs = 1;
+    }
+#endif
+
     const bool armed = Arm(s_quantum, flag == nullptr ? 0 : deadlineNs == 0 ? 1 : deadlineNs);
     if (!armed)
     {
@@ -307,6 +319,10 @@ bool QnxTimer_SetCompare(uint64_t compareTicks)
 void QnxTimer_BeginWait()
 {
     s_waiting.store(true, std::memory_order_seq_cst);
+#if defined(NANOCLR_QNX_IPC)
+    // Going idle: the events are checked next, so a pending quantum end has nothing left to interrupt.
+    s_quantum.endPending.store(false, std::memory_order_relaxed);
+#endif
 }
 
 void QnxTimer_EndWait()
@@ -334,5 +350,33 @@ void QnxTimer_Wake()
         MsgSendPulse(s_waitCoid, s_clrPriority, c_codeWake, 0);
     }
 }
+
+#if defined(NANOCLR_QNX_IPC)
+void QnxTimer_EndQuantum()
+{
+    if (!s_enabled)
+    {
+        return;
+    }
+
+    // Taking the deadline makes the armed timer's pulse a stale one, which Expire ignores. With no quantum armed (the
+    // interpreter is between quanta), the request ends the next one as soon as it is armed.
+    // Not stamped as a timer fire (GcTiming_QuantumFired): [QNT] reports timer lateness, and this is no timer.
+    pthread_mutex_lock(&s_quantum.lock);
+    if (s_quantum.flag != nullptr)
+    {
+        *s_quantum.flag = true;
+        s_quantum.flag = nullptr;
+        s_quantum.deadlineNs = 0;
+    }
+    else if (!s_waiting.load(std::memory_order_seq_cst))
+    {
+        // An idle waiter wakes for the event anyway; ending its next quantum would only cost a switch.
+        s_quantum.endPending.store(true, std::memory_order_relaxed);
+    }
+
+    pthread_mutex_unlock(&s_quantum.lock);
+}
+#endif
 
 #endif // __QNX__

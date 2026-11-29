@@ -253,6 +253,40 @@ IPv4 addresses exposed by the managed snapshot.
 - Independently of this option, the portable idle wait no longer sleeps past its deadline: it
   waited in 10 ms steps and checked the deadline only after each.
 
+`NANO_POSIX_QNX_IPC` *(QNX only)*
+- Default: `ON`
+- QNX message passing for managed code: the native side of the QFlat.Qnx assembly (qflat `src/QFlat.Qnx`,
+  native code in `src/QFlat.Qnx`): `Channel` (pulses and messages as events, `Reply`/`Error` from any managed
+  thread), `Connection` (`Send`, `SendPulse`) and `IpcDiagnostics`.
+- **Bridge.** Each channel has a native receive thread in `MsgReceive`. It queues what it receives on the channel
+  and sets `SYSTEM_EVENT_FLAG_QNX_IPC`, which the CLR maps to `Event_QnxIpc`. That restarts the channel's managed
+  thread, parked in the `Receive` native (`WaitEvents`). `Send` hands the message to a per-connection worker thread
+  and parks the same way. The CLR's interrupt queue (`m_HalQueue`, not thread-safe on posix) is not used.
+- **Limits.**
+  - A channel accepts messages of up to 64 KiB; larger ones fail with `EMSGSIZE`.
+  - Messages whose first two bytes are a system type (0–`_IO_MAX`) are handled natively: `_IO_CONNECT` is
+    accepted, the rest fail with `ENOSYS`. Application message types must be above 511.
+  - Kernel pulses (negative codes) are handled natively: disconnect pulses detach the connection, and an unblock
+    pulse fails its pending message with `EINTR`.
+  - A channel queues at most 1024 pulses; beyond that the oldest queued pulse is dropped and counted.
+  - Sends on one connection run one at a time.
+  - A managed thread aborted while parked in `Send` leaks the operation; the worker still completes it.
+  - `Connection.Open` (`name_open`), and `Dispose` of a connection that never sent (`name_close`), wait for the
+    server on the CLR thread, so every managed thread stops until it answers.
+- **Priority.** Channels are created with `_NTO_CHF_UNBLOCK | _NTO_CHF_DISCONNECT`, so the receive thread inherits
+  each sender's priority. While messages are pending (queued, or taken and not yet replied), the CLR thread runs at
+  the highest pending sender's priority, and never below its base priority (`pthread_setschedprio`). That raises
+  all managed code, not just the handler: an approximation of priority inheritance. `ChannelOptions.FixedPriority`
+  channels (`_NTO_CHF_FIXED_PRIORITY`) do neither. A `Send` worker runs at the CLR thread's priority when `Send` was
+  called. The `NANO_POSIX_QNX_TIMER` receiver keeps its startup priority (CLR base + 1). On a single CPU, a boost
+  above it while a managed thread computes can starve it indefinitely: quanta stop expiring, so the handler that
+  would reply (and end the boost) may never run. Multi-core targets are not affected in practice.
+- **Preemption.** Without it, a post reaches a parked managed thread at the next quantum boundary, up to 20 ms while
+  another managed thread computes. With `NANO_POSIX_QNX_TIMER`, a post for a parked thread ends the running quantum
+  (`QnxTimer_EndQuantum`; between quanta it ends the next one). `NANOCLR_QNX_IPC_PREEMPT=0` turns that off.
+- The define is `NANOCLR_QNX_IPC`; `OFF` leaves no QFlat.Qnx code in the binary. Test: qflat
+  `tools/nf_qnx_ipc_test.py`.
+
 `NANO_POSIX_GC_HOST_MARK_STACK`
 - Default: `ON`
 - When marking outgrows its 128-entry stack, take further stack chunks of 16384 entries (about
@@ -1012,6 +1046,8 @@ The interop table in `posix_stubs.cpp` registers the same portable set as the wi
 | `System.Device.Spi` | Stubs — `NotImplementedException` |
 | `System.IO.Ports` | Stubs — `NotImplementedException` |
 | `System.Net` | macOS and Linux: native IPv4 sockets/DNS, read-only interfaces, TLS clients and HTTPS servers; other APIs remain unsupported |
+| `QFlat.Device` | qflat: `GcPolicy` (`NANO_POSIX_GC_NOGC_REGION`) |
+| `QFlat.Qnx` | qflat, QNX only: message passing (`NANO_POSIX_QNX_IPC`) |
 
 Not included (require a network stack or platform filesystem not present on the host):
 `nanoFramework.Networking.Sntp`, `System.IO.FileSystem`.
