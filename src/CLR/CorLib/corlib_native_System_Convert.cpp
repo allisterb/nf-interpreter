@@ -8,6 +8,9 @@
 #include "corlib_native.h"
 #include <ctype.h>
 #include <base64.h>
+#if defined(__QNX__)
+#include <nanoCLR_StrToDouble.h>
+#endif
 
 // when running with lwip the use of errno is affected by _REENT_ONLY - see below.  LWIP is included via corlib_native.h
 // and lower (HAL).  Win32 does not use it
@@ -314,7 +317,12 @@ HRESULT Library_corlib_native_System_Convert::NativeToDouble___STATIC__R8__STRIN
     endptr = str;
 
     // notice we don't try to catch errno=ERANGE - IEEE574 says overflows should just convert to infinity values
+#if defined(__QNX__)
+    // qclr: QNX libc strtod misrounds (see nanoCLR_StrToDouble.h)
+    returnValue = NanoClr_StrToDouble(str, &endptr);
+#else
     returnValue = strtod(str, &endptr);
+#endif
 
     if (endptr == str)
     {
