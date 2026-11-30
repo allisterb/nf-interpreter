@@ -3,12 +3,12 @@
 // See LICENSE file in the project root for full license information.
 //
 
-// QFlat.Qnx.NativeDevices natives: I2C over devctl(DCMD_I2C_*) (<hw/i2c.h>), and GPIO over libgpio (<hw/gpio_api.h>),
+// QClr.Qnx.NativeDevices natives: I2C over devctl(DCMD_I2C_*) (<hw/i2c.h>), and GPIO over libgpio (<hw/gpio_api.h>),
 // loaded with dlopen on first use so nanoCLR runs on targets without it. Both are short messages to a driver process
 // and run inline on the CLR thread. Results are 0 or an errno; descriptors and levels come back as themselves, errors
 // as -errno.
 
-#include "QFlat_Qnx.h"
+#include "QClr_Qnx.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -204,7 +204,7 @@ namespace
     }
 } // namespace
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::I2cOpen___STATIC__I4__STRING(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeDevices::I2cOpen___STATIC__I4__STRING(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -213,7 +213,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::I2cOpen___STATIC__I4__STRING(
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::I2cClose___STATIC__VOID__I4(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeDevices::I2cClose___STATIC__VOID__I4(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -222,7 +222,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::I2cClose___STATIC__VOID__I4(C
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeDevices::
     I2cTransfer___STATIC__I4__I4__I4__SZARRAY_U1__I4__SZARRAY_U1__I4(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
@@ -249,7 +249,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::
     NANOCLR_NOCLEANUP();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::I2cSetBusSpeed___STATIC__I4__I4__I4(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeDevices::I2cSetBusSpeed___STATIC__I4__I4__I4(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -259,7 +259,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::I2cSetBusSpeed___STATIC__I4__
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::GpioOpen___STATIC__I4__STRING(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeDevices::GpioOpen___STATIC__I4__STRING(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -278,7 +278,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::GpioOpen___STATIC__I4__STRING
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::GpioClose___STATIC__VOID__I4(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeDevices::GpioClose___STATIC__VOID__I4(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -291,7 +291,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::GpioClose___STATIC__VOID__I4(
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::GpioConfigure___STATIC__I4__I4__I4__I4__I4__I4(
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeDevices::GpioConfigure___STATIC__I4__I4__I4__I4__I4__I4(
     CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
@@ -316,7 +316,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::GpioConfigure___STATIC__I4__I
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::GpioRead___STATIC__I4__I4__I4__I4(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeDevices::GpioRead___STATIC__I4__I4__I4__I4(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -343,7 +343,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::GpioRead___STATIC__I4__I4__I4
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::GpioWrite___STATIC__I4__I4__I4__I4__I4(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeDevices::GpioWrite___STATIC__I4__I4__I4__I4__I4(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 

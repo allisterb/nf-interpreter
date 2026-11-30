@@ -3,13 +3,13 @@
 // See LICENSE file in the project root for full license information.
 //
 
-// QNX message passing for nanoCLR (qflat ADR 0003, task 0005): channels, connections and the bridge that hands
+// QNX message passing for nanoCLR (QCLR ADR 0003, task 0005): channels, connections and the bridge that hands
 // pulses, messages and Send completions from native threads to managed code. No CLR types: the natives in
-// QFlat_Qnx_QFlat_Qnx_NativeIpc.cpp wrap this. Every function except the receive and worker threads' internals
+// QClr_Qnx_QClr_Qnx_NativeIpc.cpp wrap this. Every function except the receive and worker threads' internals
 // runs on the CLR thread. Handles are positive ints; errors are errno values (0 = success).
 
-#ifndef QFLAT_QNX_IPC_H
-#define QFLAT_QNX_IPC_H
+#ifndef QCLR_QNX_IPC_H
+#define QCLR_QNX_IPC_H
 
 #include <cstddef>
 #include <cstdint>
@@ -24,7 +24,7 @@ namespace QnxIpc
         Kind_Message = 2,
     };
 
-    // ChannelCreate flags (QFlat.Qnx.ChannelOptions).
+    // ChannelCreate flags (QClr.Qnx.ChannelOptions).
     const int c_optionFixedPriority = 1;
 
     // The largest message a channel accepts; larger ones get MsgError(EMSGSIZE).
@@ -43,7 +43,7 @@ namespace QnxIpc
         int32_t priority;    // sender priority
     };
 
-    // Indexes of GetStats' values (QFlat.Qnx.IpcStats).
+    // Indexes of GetStats' values (QClr.Qnx.IpcStats).
     enum Stat
     {
         Stat_Posted,
@@ -87,4 +87,4 @@ namespace QnxIpc
     int TestPost(int handle, int code, int count, int intervalMicroseconds);
 } // namespace QnxIpc
 
-#endif // QFLAT_QNX_IPC_H
+#endif // QCLR_QNX_IPC_H

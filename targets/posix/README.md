@@ -255,8 +255,8 @@ IPv4 addresses exposed by the managed snapshot.
 
 `NANO_POSIX_QNX_IPC` *(QNX only)*
 - Default: `ON`
-- QNX message passing for managed code: the native side of the QFlat.Qnx assembly (qflat `src/QFlat.Qnx`,
-  native code in `src/QFlat.Qnx`): `Channel` (pulses and messages as events, `Reply`/`Error` from any managed
+- QNX message passing for managed code: the native side of the QClr.Qnx assembly (QCLR `src/QClr.Qnx`,
+  native code in `src/QClr.Qnx`): `Channel` (pulses and messages as events, `Reply`/`Error` from any managed
   thread), `Connection` (`Send`, `SendPulse`) and `IpcDiagnostics`.
 - **Bridge.** Each channel has a native receive thread in `MsgReceive`. It queues what it receives on the channel
   and sets `SYSTEM_EVENT_FLAG_QNX_IPC`, which the CLR maps to `Event_QnxIpc`. That restarts the channel's managed
@@ -284,7 +284,7 @@ IPv4 addresses exposed by the managed snapshot.
 - **Preemption.** Without it, a post reaches a parked managed thread at the next quantum boundary, up to 20 ms while
   another managed thread computes. With `NANO_POSIX_QNX_TIMER`, a post for a parked thread ends the running quantum
   (`QnxTimer_EndQuantum`; between quanta it ends the next one). `NANOCLR_QNX_IPC_PREEMPT=0` turns that off.
-- The define is `NANOCLR_QNX_IPC`; `OFF` leaves no QFlat.Qnx code in the binary. Test: qflat
+- The define is `NANOCLR_QNX_IPC`; `OFF` leaves no QClr.Qnx code in the binary. Test: QCLR
   `tools/nf_qnx_ipc_test.py`.
 
 `NANO_POSIX_GC_HOST_MARK_STACK`
@@ -302,8 +302,8 @@ IPv4 addresses exposed by the managed snapshot.
 
 `NANO_POSIX_GC_NOGC_REGION`
 - Default: `ON`
-- No-GC regions, GC statistics and the run-time profile. Also the native side of the QFlat.Device assembly (qflat
-  `src/QFlat.Device`), which exposes them as `GcPolicy`:
+- No-GC regions, GC statistics and the run-time profile. Also the native side of the QClr.Device assembly (QCLR
+  `src/QClr.Device`), which exposes them as `GcPolicy`:
   - `TryStartNoGcRegion(bytes)`, `EndNoGcRegion()` and `InNoGcRegion`;
   - `GetStats()`, `ResetPauseStats()` and `GcWorkCount`;
   - `Profile`, which can be read and set.
@@ -334,7 +334,7 @@ IPv4 addresses exposed by the managed snapshot.
 - On QEMU, with a thread allocating about 8 KB/ms, 20 regions of 50 ms ran no GC work under the `batch`,
   `lowlatency` and `interactive` profiles. Without a region, `lowlatency` ran 28 units of GC work per 50 ms.
   Filling a 10 MiB heap ran 3–7 units of GC work before the OOM outside a region, and none inside one. Test:
-  qflat `tools/nf_nogc_test.py`.
+  QCLR `tools/nf_nogc_test.py`.
 - `OFF` removes the hooks and the assembly.
 
 `NANO_POSIX_GC_INCREMENTAL`
@@ -1046,8 +1046,8 @@ The interop table in `posix_stubs.cpp` registers the same portable set as the wi
 | `System.Device.Spi` | Stubs — `NotImplementedException` |
 | `System.IO.Ports` | Stubs — `NotImplementedException` |
 | `System.Net` | macOS and Linux: native IPv4 sockets/DNS, read-only interfaces, TLS clients and HTTPS servers; other APIs remain unsupported |
-| `QFlat.Device` | qflat: `GcPolicy` (`NANO_POSIX_GC_NOGC_REGION`) |
-| `QFlat.Qnx` | qflat, QNX only: message passing (`NANO_POSIX_QNX_IPC`) |
+| `QClr.Device` | QCLR: `GcPolicy` (`NANO_POSIX_GC_NOGC_REGION`) |
+| `QClr.Qnx` | QCLR, QNX only: message passing (`NANO_POSIX_QNX_IPC`) |
 
 Not included (require a network stack or platform filesystem not present on the host):
 `nanoFramework.Networking.Sntp`, `System.IO.FileSystem`.

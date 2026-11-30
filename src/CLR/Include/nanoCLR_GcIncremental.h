@@ -8,7 +8,7 @@
 // expands to nothing, so call sites take no semicolon. NANOCLR_GC_ON_SWEEP_HEAP() expands to an `if` guarding the
 // block that follows it; NANOCLR_GC_ON_ALLOCATION_FAILED() returns from the caller with the block it found. Rationale
 // and the store-site audit behind each hook:
-// qflat docs/internal/agent/tasks/0002-incremental-gc-spike.md.
+// QCLR docs/internal/agent/tasks/0002-incremental-gc-spike.md.
 
 #ifndef NANOCLR_GCINCREMENTAL_H
 #define NANOCLR_GCINCREMENTAL_H

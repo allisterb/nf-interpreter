@@ -365,15 +365,15 @@ if(NANO_POSIX_QNX_TIMER AND CMAKE_SYSTEM_NAME STREQUAL "QNX")
     target_compile_definitions(nanoFramework.nanoCLR PRIVATE NANOCLR_QNX_TIMER)
 endif()
 
-# QNX message passing, I2C and GPIO, and the QFlat.Qnx native assembly (qflat src/QFlat.Qnx).
+# QNX message passing, I2C and GPIO, and the QClr.Qnx native assembly (QCLR src/QClr.Qnx).
 if(NANO_POSIX_QNX_IPC AND CMAKE_SYSTEM_NAME STREQUAL "QNX")
     target_sources(nanoFramework.nanoCLR PRIVATE
-        ${REPO_ROOT}/src/QFlat.Qnx/QnxIpc.cpp
-        ${REPO_ROOT}/src/QFlat.Qnx/QFlat_Qnx.cpp
-        ${REPO_ROOT}/src/QFlat.Qnx/QFlat_Qnx_QFlat_Qnx_NativeIpc.cpp
-        ${REPO_ROOT}/src/QFlat.Qnx/QFlat_Qnx_QFlat_Qnx_NativeDevices.cpp
+        ${REPO_ROOT}/src/QClr.Qnx/QnxIpc.cpp
+        ${REPO_ROOT}/src/QClr.Qnx/QClr_Qnx.cpp
+        ${REPO_ROOT}/src/QClr.Qnx/QClr_Qnx_QClr_Qnx_NativeIpc.cpp
+        ${REPO_ROOT}/src/QClr.Qnx/QClr_Qnx_QClr_Qnx_NativeDevices.cpp
     )
-    target_include_directories(nanoFramework.nanoCLR PRIVATE ${REPO_ROOT}/src/QFlat.Qnx ${CMAKE_CURRENT_SOURCE_DIR})
+    target_include_directories(nanoFramework.nanoCLR PRIVATE ${REPO_ROOT}/src/QClr.Qnx ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(nanoFramework.nanoCLR PRIVATE NANOCLR_QNX_IPC)
 endif()
 
@@ -382,16 +382,16 @@ if(NANO_POSIX_GC_INCREMENTAL)
     target_compile_definitions(nanoFramework.nanoCLR PRIVATE NANOCLR_GC_INCREMENTAL)
 endif()
 
-# No-GC regions and GC statistics, and the QFlat.Device native assembly (qflat src/QFlat.Device) that exposes them as
+# No-GC regions and GC statistics, and the QClr.Device native assembly (QCLR src/QClr.Device) that exposes them as
 # GcPolicy.
 if(NANO_POSIX_GC_NOGC_REGION)
     target_sources(nanoFramework.nanoCLR PRIVATE
         ${REPO_ROOT}/src/CLR/Core/GarbageCollector_NoGcRegion.cpp
         ${REPO_ROOT}/src/CLR/Core/GarbageCollector_Stats.cpp
-        ${REPO_ROOT}/src/QFlat.Device/QFlat_Device.cpp
-        ${REPO_ROOT}/src/QFlat.Device/QFlat_Device_QFlat_Device_GcPolicy.cpp
+        ${REPO_ROOT}/src/QClr.Device/QClr_Device.cpp
+        ${REPO_ROOT}/src/QClr.Device/QClr_Device_QClr_Device_GcPolicy.cpp
     )
-    target_include_directories(nanoFramework.nanoCLR PRIVATE ${REPO_ROOT}/src/QFlat.Device)
+    target_include_directories(nanoFramework.nanoCLR PRIVATE ${REPO_ROOT}/src/QClr.Device)
     target_compile_definitions(nanoFramework.nanoCLR PRIVATE NANOCLR_GC_NOGC_REGION)
 endif()
 

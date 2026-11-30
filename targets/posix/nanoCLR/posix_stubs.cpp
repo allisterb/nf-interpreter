@@ -115,10 +115,10 @@ extern const CLR_RT_NativeAssemblyData g_CLR_AssemblyNative_System_IO_Ports;
 extern const CLR_RT_NativeAssemblyData g_CLR_AssemblyNative_System_Net;
 #endif
 #if defined(NANOCLR_GC_NOGC_REGION)
-extern const CLR_RT_NativeAssemblyData g_CLR_AssemblyNative_QFlat_Device;
+extern const CLR_RT_NativeAssemblyData g_CLR_AssemblyNative_QClr_Device;
 #endif
 #if defined(NANOCLR_QNX_IPC)
-extern const CLR_RT_NativeAssemblyData g_CLR_AssemblyNative_QFlat_Qnx;
+extern const CLR_RT_NativeAssemblyData g_CLR_AssemblyNative_QClr_Qnx;
 #endif
 
 const CLR_RT_NativeAssemblyData *g_CLR_InteropAssembliesNativeData[] = {
@@ -140,10 +140,10 @@ const CLR_RT_NativeAssemblyData *g_CLR_InteropAssembliesNativeData[] = {
     &g_CLR_AssemblyNative_System_Net,
 #endif
 #if defined(NANOCLR_GC_NOGC_REGION)
-    &g_CLR_AssemblyNative_QFlat_Device,
+    &g_CLR_AssemblyNative_QClr_Device,
 #endif
 #if defined(NANOCLR_QNX_IPC)
-    &g_CLR_AssemblyNative_QFlat_Qnx,
+    &g_CLR_AssemblyNative_QClr_Qnx,
 #endif
     nullptr,
 };

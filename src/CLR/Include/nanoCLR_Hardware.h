@@ -27,7 +27,7 @@ struct CLR_HW_Hardware
 {
     static const CLR_UINT32 c_Default_PowerLevel = PowerLevel__Sleep;
 #if defined(NANOCLR_QNX_IPC)
-    // qflat: plus QNX message passing (SYSTEM_EVENT_FLAG_QNX_IPC). A whole second declaration, so that an OFF build
+    // qclr: plus QNX message passing (SYSTEM_EVENT_FLAG_QNX_IPC). A whole second declaration, so that an OFF build
     // preprocesses exactly as upstream (tools/nf_pp_diff.py).
     static const CLR_UINT32 c_Default_WakeupEvents =
         SYSTEM_EVENT_FLAG_COM_IN | SYSTEM_EVENT_FLAG_COM_OUT | SYSTEM_EVENT_FLAG_STORAGE_IO |

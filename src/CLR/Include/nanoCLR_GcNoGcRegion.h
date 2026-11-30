@@ -6,7 +6,7 @@
 // No-GC region: while active, no GC work of any kind runs (stop-the-world collection, incremental cycle work, heap
 // compaction); allocation never collects, and a full heap throws OutOfMemoryException. Compiled in only when
 // NANOCLR_GC_NOGC_REGION is defined (targets/posix: NANO_POSIX_GC_NOGC_REGION); otherwise the macros below expand to
-// nothing or to false. Design: qflat docs/internal/agent/tasks/0003-no-gc-region.md.
+// nothing or to false. Design: QCLR docs/internal/agent/tasks/0003-no-gc-region.md.
 
 #ifndef NANOCLR_GCNOGCREGION_H
 #define NANOCLR_GCNOGCREGION_H

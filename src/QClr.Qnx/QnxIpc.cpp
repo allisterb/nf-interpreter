@@ -598,7 +598,7 @@ namespace QnxIpc
         if (error == 0)
         {
             char thread[32];
-            std::snprintf(thread, sizeof(thread), "qflat ipc %d", channel->chid);
+            std::snprintf(thread, sizeof(thread), "qclr ipc %d", channel->chid);
             error = StartThread(ReceiveLoop, new std::shared_ptr<Channel>(channel), thread);
         }
 
@@ -787,7 +787,7 @@ namespace QnxIpc
         if (!connection->started)
         {
             const int error =
-                StartThread(SendLoop, new std::shared_ptr<Connection>(connection), "qflat ipc send");
+                StartThread(SendLoop, new std::shared_ptr<Connection>(connection), "qclr ipc send");
             if (error != 0)
             {
                 delete op;
@@ -880,6 +880,6 @@ namespace QnxIpc
             return EINVAL;
         }
 
-        return StartThread(TestPostLoop, new TestPoster{channel, code, count, intervalMicroseconds}, "qflat ipc test");
+        return StartThread(TestPostLoop, new TestPoster{channel, code, count, intervalMicroseconds}, "qclr ipc test");
     }
 } // namespace QnxIpc

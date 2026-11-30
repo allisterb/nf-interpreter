@@ -3,11 +3,11 @@
 // See LICENSE file in the project root for full license information.
 //
 
-// QFlat.Qnx.NativeIpc natives over QnxIpc.h. Receive and Send park their managed thread in WaitEvents on
+// QClr.Qnx.NativeIpc natives over QnxIpc.h. Receive and Send park their managed thread in WaitEvents on
 // Event_QnxIpc and are re-entered when a native thread sets SYSTEM_EVENT_FLAG_QNX_IPC; they re-check their own
 // state, since the event is shared by every channel and connection.
 
-#include "QFlat_Qnx.h"
+#include "QClr_Qnx.h"
 #include "QnxIpc.h"
 
 namespace
@@ -32,7 +32,7 @@ namespace
     }
 } // namespace
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::ChannelCreate___STATIC__I4__STRING__I4__SZARRAY_I4(
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeIpc::ChannelCreate___STATIC__I4__STRING__I4__SZARRAY_I4(
     CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
@@ -59,7 +59,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::ChannelCreate___STATIC__I4__STRIN
     NANOCLR_NOCLEANUP();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::ChannelClose___STATIC__VOID__I4(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeIpc::ChannelClose___STATIC__VOID__I4(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -68,7 +68,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::ChannelClose___STATIC__VOID__I4(C
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::Receive___STATIC__I4__I4__SZARRAY_I8(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeIpc::Receive___STATIC__I4__I4__SZARRAY_I8(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -98,7 +98,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::Receive___STATIC__I4__I4__SZARRAY
     NANOCLR_NOCLEANUP();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::ReadMessage___STATIC__I4__I4__I4__SZARRAY_U1(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeIpc::ReadMessage___STATIC__I4__I4__I4__SZARRAY_U1(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -117,7 +117,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::ReadMessage___STATIC__I4__I4__I4_
     NANOCLR_NOCLEANUP();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::Reply___STATIC__I4__I4__I4__I4__SZARRAY_U1__I4(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeIpc::Reply___STATIC__I4__I4__I4__I4__SZARRAY_U1__I4(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -139,7 +139,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::Reply___STATIC__I4__I4__I4__I4__S
     NANOCLR_NOCLEANUP();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::Error___STATIC__I4__I4__I4__I4(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeIpc::Error___STATIC__I4__I4__I4__I4(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -149,7 +149,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::Error___STATIC__I4__I4__I4__I4(CL
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::ConnectName___STATIC__I4__STRING(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeIpc::ConnectName___STATIC__I4__STRING(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -164,7 +164,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::ConnectName___STATIC__I4__STRING(
     NANOCLR_NOCLEANUP();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::ConnectChannel___STATIC__I4__I4__I4(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeIpc::ConnectChannel___STATIC__I4__I4__I4(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -175,7 +175,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::ConnectChannel___STATIC__I4__I4__
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::Disconnect___STATIC__VOID__I4(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeIpc::Disconnect___STATIC__VOID__I4(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -186,7 +186,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::Disconnect___STATIC__VOID__I4(CLR
 
 // The operation pointer lives in eval-stack slot 0 between entries (m_customState 1). A thread aborted while
 // parked here leaks it: the worker still completes the send.
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::Send___STATIC__I4__I4__SZARRAY_U1__I4__SZARRAY_U1__SZARRAY_I4(
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeIpc::Send___STATIC__I4__I4__SZARRAY_U1__I4__SZARRAY_U1__SZARRAY_I4(
     CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
@@ -244,7 +244,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::Send___STATIC__I4__I4__SZARRAY_U1
     NANOCLR_NOCLEANUP();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::SendPulse___STATIC__I4__I4__I4__I4__I4(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeIpc::SendPulse___STATIC__I4__I4__I4__I4__I4(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -257,7 +257,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::SendPulse___STATIC__I4__I4__I4__I
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::NowNanoseconds___STATIC__I8(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeIpc::NowNanoseconds___STATIC__I8(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -266,7 +266,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::NowNanoseconds___STATIC__I8(CLR_R
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::GetStats___STATIC__VOID__SZARRAY_I8(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeIpc::GetStats___STATIC__VOID__SZARRAY_I8(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -281,7 +281,7 @@ HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::GetStats___STATIC__VOID__SZARRAY_
     NANOCLR_NOCLEANUP();
 }
 
-HRESULT Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::TestPost___STATIC__I4__I4__I4__I4__I4(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Qnx_QClr_Qnx_NativeIpc::TestPost___STATIC__I4__I4__I4__I4__I4(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 

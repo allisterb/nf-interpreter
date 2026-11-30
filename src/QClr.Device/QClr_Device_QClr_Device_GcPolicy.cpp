@@ -3,12 +3,12 @@
 // See LICENSE file in the project root for full license information.
 //
 
-// QFlat.Device.GcPolicy natives: no-GC regions (nanoCLR_GcNoGcRegion.h), statistics (nanoCLR_GcStats.h) and the
+// QClr.Device.GcPolicy natives: no-GC regions (nanoCLR_GcNoGcRegion.h), statistics (nanoCLR_GcStats.h) and the
 // run-time profile (nanoCLR_GcIncremental.h).
 
-#include "QFlat_Device.h"
+#include "QClr_Device.h"
 
-HRESULT Library_QFlat_Device_QFlat_Device_GcPolicy::get_InNoGcRegion___STATIC__BOOLEAN(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Device_QClr_Device_GcPolicy::get_InNoGcRegion___STATIC__BOOLEAN(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -17,7 +17,7 @@ HRESULT Library_QFlat_Device_QFlat_Device_GcPolicy::get_InNoGcRegion___STATIC__B
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Device_QFlat_Device_GcPolicy::get_GcWorkCount___STATIC__I8(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Device_QClr_Device_GcPolicy::get_GcWorkCount___STATIC__I8(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -26,7 +26,7 @@ HRESULT Library_QFlat_Device_QFlat_Device_GcPolicy::get_GcWorkCount___STATIC__I8
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Device_QFlat_Device_GcPolicy::EndNoGcRegion___STATIC__BOOLEAN(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Device_QClr_Device_GcPolicy::EndNoGcRegion___STATIC__BOOLEAN(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -35,8 +35,7 @@ HRESULT Library_QFlat_Device_QFlat_Device_GcPolicy::EndNoGcRegion___STATIC__BOOL
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Device_QFlat_Device_GcPolicy::NativeStartNoGcRegion___STATIC__BOOLEAN__I4(
-    CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Device_QClr_Device_GcPolicy::NativeStartNoGcRegion___STATIC__BOOLEAN__I4(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -48,7 +47,7 @@ HRESULT Library_QFlat_Device_QFlat_Device_GcPolicy::NativeStartNoGcRegion___STAT
     NANOCLR_NOCLEANUP();
 }
 
-HRESULT Library_QFlat_Device_QFlat_Device_GcPolicy::ResetPauseStats___STATIC__VOID(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Device_QClr_Device_GcPolicy::ResetPauseStats___STATIC__VOID(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
     (void)stack;
@@ -58,7 +57,7 @@ HRESULT Library_QFlat_Device_QFlat_Device_GcPolicy::ResetPauseStats___STATIC__VO
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Device_QFlat_Device_GcPolicy::NativeGetProfile___STATIC__I4(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Device_QClr_Device_GcPolicy::NativeGetProfile___STATIC__I4(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -67,7 +66,7 @@ HRESULT Library_QFlat_Device_QFlat_Device_GcPolicy::NativeGetProfile___STATIC__I
     NANOCLR_NOCLEANUP_NOLABEL();
 }
 
-HRESULT Library_QFlat_Device_QFlat_Device_GcPolicy::NativeSetProfile___STATIC__VOID__I4(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Device_QClr_Device_GcPolicy::NativeSetProfile___STATIC__VOID__I4(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 
@@ -76,7 +75,7 @@ HRESULT Library_QFlat_Device_QFlat_Device_GcPolicy::NativeSetProfile___STATIC__V
     NANOCLR_NOCLEANUP();
 }
 
-HRESULT Library_QFlat_Device_QFlat_Device_GcPolicy::NativeGetStats___STATIC__VOID__SZARRAY_I8(CLR_RT_StackFrame &stack)
+HRESULT Library_QClr_Device_QClr_Device_GcPolicy::NativeGetStats___STATIC__VOID__SZARRAY_I8(CLR_RT_StackFrame &stack)
 {
     NANOCLR_HEADER();
 

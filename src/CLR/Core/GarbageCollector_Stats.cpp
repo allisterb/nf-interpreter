@@ -3,7 +3,7 @@
 // See LICENSE file in the project root for full license information.
 //
 
-// GC statistics: see nanoCLR_GcStats.h and qflat docs/internal/agent/tasks/0004-gc-stats-and-policy-api.md.
+// GC statistics: see nanoCLR_GcStats.h and QCLR docs/internal/agent/tasks/0004-gc-stats-and-policy-api.md.
 
 #include "Core.h"
 

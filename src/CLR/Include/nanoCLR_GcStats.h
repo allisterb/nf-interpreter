@@ -7,7 +7,7 @@
 // the time a thread waits for GC work at one point: the span of the units run at one quantum boundary, idle share,
 // allocation hook or profile change (NANOCLR_GC_STATS_PAUSE), or a unit run anywhere else. Blocks handed out by the
 // allocator are counted. Compiled in only when NANOCLR_GC_NOGC_REGION is defined (targets/posix:
-// NANO_POSIX_GC_NOGC_REGION), for QFlat.Device's GcPolicy; otherwise the macros expand to nothing. Design: qflat
+// NANO_POSIX_GC_NOGC_REGION), for QClr.Device's GcPolicy; otherwise the macros expand to nothing. Design: QCLR
 // docs/internal/agent/tasks/0004-gc-stats-and-policy-api.md.
 
 #ifndef NANOCLR_GCSTATS_H
@@ -24,7 +24,7 @@ enum class GcStatsKind
     IncrementalStep, // initial pause, mark slice, pace step that scanned, sweep step, finished or on-demand sweep
 };
 
-// Indexes into GcStats_Get's array; QFlat.Device's GcPolicy reads them in this order.
+// Indexes into GcStats_Get's array; QClr.Device's GcPolicy reads them in this order.
 enum GcStatsIndex
 {
     GcStatsIndex_Collections,

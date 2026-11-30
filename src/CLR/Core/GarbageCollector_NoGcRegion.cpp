@@ -3,7 +3,7 @@
 // See LICENSE file in the project root for full license information.
 //
 
-// No-GC region: see nanoCLR_GcNoGcRegion.h and qflat docs/internal/agent/tasks/0003-no-gc-region.md.
+// No-GC region: see nanoCLR_GcNoGcRegion.h and QCLR docs/internal/agent/tasks/0003-no-gc-region.md.
 
 #include "Core.h"
 
