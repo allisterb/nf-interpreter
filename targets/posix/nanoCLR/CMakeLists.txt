@@ -365,12 +365,13 @@ if(NANO_POSIX_QNX_TIMER AND CMAKE_SYSTEM_NAME STREQUAL "QNX")
     target_compile_definitions(nanoFramework.nanoCLR PRIVATE NANOCLR_QNX_TIMER)
 endif()
 
-# QNX message passing and the QFlat.Qnx native assembly (qflat src/QFlat.Qnx).
+# QNX message passing, I2C and GPIO, and the QFlat.Qnx native assembly (qflat src/QFlat.Qnx).
 if(NANO_POSIX_QNX_IPC AND CMAKE_SYSTEM_NAME STREQUAL "QNX")
     target_sources(nanoFramework.nanoCLR PRIVATE
         ${REPO_ROOT}/src/QFlat.Qnx/QnxIpc.cpp
         ${REPO_ROOT}/src/QFlat.Qnx/QFlat_Qnx.cpp
         ${REPO_ROOT}/src/QFlat.Qnx/QFlat_Qnx_QFlat_Qnx_NativeIpc.cpp
+        ${REPO_ROOT}/src/QFlat.Qnx/QFlat_Qnx_QFlat_Qnx_NativeDevices.cpp
     )
     target_include_directories(nanoFramework.nanoCLR PRIVATE ${REPO_ROOT}/src/QFlat.Qnx ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(nanoFramework.nanoCLR PRIVATE NANOCLR_QNX_IPC)

@@ -12,6 +12,15 @@
 
 static const CLR_RT_MethodHandler method_lookup[] =
 {
+    Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::GpioClose___STATIC__VOID__I4,
+    Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::GpioConfigure___STATIC__I4__I4__I4__I4__I4__I4,
+    Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::GpioOpen___STATIC__I4__STRING,
+    Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::GpioRead___STATIC__I4__I4__I4__I4,
+    Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::GpioWrite___STATIC__I4__I4__I4__I4__I4,
+    Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::I2cClose___STATIC__VOID__I4,
+    Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::I2cOpen___STATIC__I4__STRING,
+    Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::I2cSetBusSpeed___STATIC__I4__I4__I4,
+    Library_QFlat_Qnx_QFlat_Qnx_NativeDevices::I2cTransfer___STATIC__I4__I4__I4__SZARRAY_U1__I4__SZARRAY_U1__I4,
     Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::ChannelClose___STATIC__VOID__I4,
     Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::ChannelCreate___STATIC__I4__STRING__I4__SZARRAY_I4,
     Library_QFlat_Qnx_QFlat_Qnx_NativeIpc::ConnectChannel___STATIC__I4__I4__I4,
@@ -31,7 +40,7 @@ static const CLR_RT_MethodHandler method_lookup[] =
 const CLR_RT_NativeAssemblyData g_CLR_AssemblyNative_QFlat_Qnx =
 {
     "QFlat.Qnx",
-    0x60B0581C,
+    0xC4674A44,
     method_lookup,
     ARRAYSIZE(method_lookup)
 };

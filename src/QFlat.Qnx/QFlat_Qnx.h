@@ -19,6 +19,14 @@ typedef enum __nfpack ChannelOptions
     ChannelOptions_FixedPriority = 1,
 } ChannelOptions;
 
+typedef enum __nfpack GpioPinMode
+{
+    GpioPinMode_Input = 0,
+    GpioPinMode_InputPullUp = 1,
+    GpioPinMode_InputPullDown = 2,
+    GpioPinMode_Output = 3,
+} GpioPinMode;
+
 struct Library_QFlat_Qnx_QFlat_Qnx_Pulse
 {
     // renamed backing field '<Code>k__BackingField'
@@ -82,6 +90,34 @@ struct Library_QFlat_Qnx_QFlat_Qnx_Connection
     //--//
 };
 
+struct Library_QFlat_Qnx_QFlat_Qnx_GpioPin
+{
+    // renamed backing field '<Bank>k__BackingField'
+    static const int FIELD__Bank = 1;
+    // renamed backing field '<Pin>k__BackingField'
+    static const int FIELD__Pin = 2;
+    // renamed backing field '<Mode>k__BackingField'
+    static const int FIELD__Mode = 3;
+    static const int FIELD__fd = 4;
+    static const int FIELD__sync = 5;
+    static const int FIELD__disposed = 6;
+
+    //--//
+};
+
+struct Library_QFlat_Qnx_QFlat_Qnx_I2cDevice
+{
+    // renamed backing field '<Path>k__BackingField'
+    static const int FIELD__Path = 1;
+    // renamed backing field '<Address>k__BackingField'
+    static const int FIELD__Address = 2;
+    static const int FIELD__fd = 3;
+    static const int FIELD__sync = 4;
+    static const int FIELD__disposed = 5;
+
+    //--//
+};
+
 struct Library_QFlat_Qnx_QFlat_Qnx_IpcStats
 {
     // renamed backing field '<Posted>k__BackingField'
@@ -98,6 +134,21 @@ struct Library_QFlat_Qnx_QFlat_Qnx_IpcStats
     static const int FIELD__RuntimePriority = 6;
     // renamed backing field '<BasePriority>k__BackingField'
     static const int FIELD__BasePriority = 7;
+
+    //--//
+};
+
+struct Library_QFlat_Qnx_QFlat_Qnx_NativeDevices
+{
+    NANOCLR_NATIVE_DECLARE(I2cOpen___STATIC__I4__STRING);
+    NANOCLR_NATIVE_DECLARE(I2cClose___STATIC__VOID__I4);
+    NANOCLR_NATIVE_DECLARE(I2cTransfer___STATIC__I4__I4__I4__SZARRAY_U1__I4__SZARRAY_U1__I4);
+    NANOCLR_NATIVE_DECLARE(I2cSetBusSpeed___STATIC__I4__I4__I4);
+    NANOCLR_NATIVE_DECLARE(GpioOpen___STATIC__I4__STRING);
+    NANOCLR_NATIVE_DECLARE(GpioClose___STATIC__VOID__I4);
+    NANOCLR_NATIVE_DECLARE(GpioConfigure___STATIC__I4__I4__I4__I4__I4__I4);
+    NANOCLR_NATIVE_DECLARE(GpioRead___STATIC__I4__I4__I4__I4);
+    NANOCLR_NATIVE_DECLARE(GpioWrite___STATIC__I4__I4__I4__I4__I4);
 
     //--//
 };
