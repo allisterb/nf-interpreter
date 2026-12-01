@@ -24,4 +24,12 @@ void PosixDebugger_ProcessQueue();
 // CLR thread: sends text to the connected debugger as Monitor_Message. Does nothing on any other thread.
 void PosixDebugger_ForwardOutput(const char *text, size_t len);
 
+// The heap handles and string windows handed to the debugger lapse (Debugger.cpp): the program runs on, or the
+// client is gone.
+void PosixDebugger_InvalidateHandles();
+
+// The CLR has (re)started (CLR_DBG_Debugger::CreateInstance): thread pids start over, so the transport forgets the
+// threads the client suspended.
+void PosixDebugger_ClrStarted();
+
 #endif // WIREPROTOCOL_HAL_INTERFACE_POSIX_H

@@ -314,21 +314,35 @@ IPv4 addresses exposed by the managed snapshot.
   - **Output.** While a debugger is connected, `CLR_Debug::Emit` output also goes to it as `Monitor_Message`,
     besides stdout.
   - **Disconnecting** clears the breakpoints and the `Stopped`, `Enabled`, `SourceLevelDebugging`, `PauseTimers`
-    and `NoCompaction` conditions, so a stopped program runs on. The exception is `--wait-for-debugger` before the
-    program starts.
+    and `NoCompaction` conditions, and resumes the threads the client suspended (`Debugging_Thread_Suspend`), so a
+    stopped program runs on. The exception is `Stopped` under `--wait-for-debugger` before the program starts.
   - The `nanoCLR_WireProtocol*` exports and the transmit/receive callback setters are left out of this build. They
     would run the handlers on the caller's thread.
 - **Refused.**
   - These commands get a NACK and a `debugger: refused command 0x...` line on stderr: `Monitor_Execute`,
     `Monitor_QueryConfiguration`, `Monitor_ConfigurationOperation`, `Monitor_StorageOperation`,
     `Debugging_UpgradeToSsl`, `Debugging_Execution_Allocate` (its reply would truncate a 64-bit pointer),
-    `Debugging_Stack_SetIP` (it takes an IL offset and an eval-stack depth unchecked) and
-    `Messaging_Query`/`Send`/`Reply`.
-  - The Monitor memory commands reach block storage only. A RAM address answers `PermissionDenied`, because a 32-bit
-    wire address is not a pointer here. `Monitor_WriteMemory` checks its length against the packet.
+    `Debugging_Stack_SetIP` (Set Next Statement: it takes an IL offset and an eval-stack depth unchecked, and the
+    opcode walker that could check the offset is built for the virtual device only), `Debugging_Thread_Unwind`
+    (intercepting an exception: it writes the thread's innermost exception record, which only asserts say exists)
+    and `Messaging_Query`/`Send`/`Reply`.
+  - The Monitor memory commands reach block storage only, plus reading the string windows below. Any other RAM
+    address answers `PermissionDenied`, because a 32-bit wire address is not a pointer here.
+    `Monitor_WriteMemory` checks its length against the packet.
   - `Debugging_Execution_BasePtr` answers 0.
   - A plain `Monitor_Reboot` ends the process. A reboot or exit requested before `Main` starts means `Main` never
     runs.
+- **Handles and strings** (`Debugger.cpp`). Heap-block handles from the debugger are dereferenced only if this
+  stop handed them out (in a `Debugging_Value`), while the program stays stopped and no collection or compaction
+  has run since. A made-up handle, or one kept from an earlier stop, gets a NACK: it could name an interior,
+  freed, moved or popped block. Handles also lapse when a thread is killed (`Thread_Kill` may release its frames
+  outside a collection) and when the CLR restarts; not on `Thread_CreateEx`, so function evaluation can pass values
+  read earlier in the stop as arguments. `Value_GetField` only reaches a field slot inside the object (an
+  offset from the wire, or the offset of another class's field, could point past it). A string's text pointer
+  doesn't fit the value's 32 bits, so `m_charsInString` is a window address (from `0x40000000`, 1 MiB per string,
+  64 per stop) that `Monitor_ReadMemory` serves under the same rule; hosts read strings of 128 bytes or more that
+  way. The stock nf-debugger then copies the text into a 128-byte buffer and fails, so long strings need a fixed
+  host (QCLR's extension, step 5).
 - **Device identity.** On QNX the target is `QCLR-QNX`, the platform `QNX-x86_64` or `QNX-aarch64`, and TargetInfo
   adds `uname`. Managed code sees the same names (`SystemInfo`), so they differ between ON and OFF builds.
 - **Unix socket.** The directory must belong to the user and be writable by it only. Every directory and symbolic
@@ -346,12 +360,13 @@ IPv4 addresses exposed by the managed snapshot.
   tunnel with pinned host keys.
 - **Not yet.**
   - There is no deployment region (step 3): `Monitor_FlashSectorMap` is empty, and the memory map is zero-length.
-  - Handles that come from the debugger are not yet checked as live object starts (step 2).
-  - String values longer than the 128 bytes a value carries can't be read: the host fetches the rest with
-    `Monitor_ReadMemory`, whose RAM path is refused (step 2).
-  - `Debugging_Stack_SetIP` (Set Next Statement) is refused until its offset and depth are bounds-checked (step 2).
-  - Debugger-suspended threads stay suspended after a disconnect.
+  - Set Next Statement (`Debugging_Stack_SetIP`) is refused, see above.
+  - Strings can't be changed from the debugger (hosts write them through `Monitor_WriteMemory`), so function
+    evaluation with string arguments doesn't work either, and `Debugging_Value_SetBlock` (editing a local) does
+    nothing, as upstream (`SetBlockHelper` is commented out).
   - A client that half-closes its connection is disconnected; requests it sent before are dropped.
+- **Stack frames** are numbered from the outermost (`Main` is 0); a breakpoint hit's `m_depth` is its frame's
+  number, and `Thread_Stack` lists the frames outermost first.
 - Test: QCLR `tools/nf_debug_test.py`.
 
 `NANO_POSIX_GC_HOST_MARK_STACK`

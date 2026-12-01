@@ -19,6 +19,7 @@
 #include <nanoHAL_Power.h>
 #include "WireProtocol_HAL_Interface_Posix.h"
 
+#include <algorithm>
 #include <arpa/inet.h>
 #include <cerrno>
 #include <chrono>
@@ -109,7 +110,8 @@ pthread_t s_clrThread;
 std::vector<uint8_t> s_output; // whole frames, sent in order; a started frame is always finished
 bool s_sendFailed = false;     // the client is being dropped: send nothing more to it
 bool s_inForward = false;
-uint64_t s_droppedMessages = 0; // Monitor_Message frames dropped because the client did not keep up
+std::vector<uint32_t> s_suspended; // threads the client suspended (Debugging_Thread_Suspend) and hasn't resumed
+uint64_t s_droppedMessages = 0;    // Monitor_Message frames dropped because the client did not keep up
 
 bool OnClrThread()
 {
@@ -124,8 +126,9 @@ uint64_t NowMs()
 }
 
 // Rejected outright: code execution, the configuration and storage blocks, SSL, the managed messaging endpoints,
-// Execution_Allocate (its reply truncates a 64-bit pointer) and Stack_SetIP (it takes an IP and an eval-stack depth
-// from the wire unchecked). The RAM paths of the Monitor memory commands are refused in
+// Execution_Allocate (its reply truncates a 64-bit pointer), Stack_SetIP (it takes an IP and an eval-stack depth
+// from the wire unchecked) and Thread_Unwind (it writes the thread's innermost exception record, which only asserts
+// say exists). The RAM paths of the Monitor memory commands are refused in
 // CLR_DBG_Debugger::AccessMemory, and Execution_BasePtr answers 0.
 bool IsRefused(uint32_t cmd)
 {
@@ -138,6 +141,7 @@ bool IsRefused(uint32_t cmd)
         case CLR_DBG_Commands::c_Debugging_UpgradeToSsl:
         case CLR_DBG_Commands::c_Debugging_Execution_Allocate:
         case CLR_DBG_Commands::c_Debugging_Stack_SetIP:
+        case CLR_DBG_Commands::c_Debugging_Thread_Unwind:
         case CLR_Messaging_Commands::c_Messaging_Query:
         case CLR_Messaging_Commands::c_Messaging_Send:
         case CLR_Messaging_Commands::c_Messaging_Reply:
@@ -673,7 +677,19 @@ void EndSession(uint32_t client)
     if (g_CLR_DBG_Debugger != nullptr)
     {
         g_CLR_RT_ExecutionEngine.InstallBreakpoints(nullptr, 0);
+
+        for (const uint32_t pid : s_suspended)
+        {
+            CLR_RT_Thread *th = CLR_DBG_Debugger::GetThreadFromPid((CLR_INT32)pid);
+            if (th != nullptr)
+            {
+                th->Resume();
+            }
+        }
     }
+
+    s_suspended.clear();
+    PosixDebugger_InvalidateHandles();
 
     int conditions =
         CLR_RT_ExecutionEngine::c_fDebugger_Enabled | CLR_RT_ExecutionEngine::c_fDebugger_SourceLevelDebugging |
@@ -840,8 +856,27 @@ void PosixDebugger_ProcessQueue()
             continue;
         }
 
+        // threads the debugger suspends are resumed when it leaves (EndSession)
+        if ((msg.m_header.m_flags & WP_Flags_c_Reply) == 0)
+        {
+            const uint32_t pid = *(const uint32_t *)msg.m_payload;
+            if (msg.m_header.m_cmd == CLR_DBG_Commands::c_Debugging_Thread_Suspend)
+            {
+                s_suspended.push_back(pid);
+            }
+            else if (msg.m_header.m_cmd == CLR_DBG_Commands::c_Debugging_Thread_Resume)
+            {
+                s_suspended.erase(std::remove(s_suspended.begin(), s_suspended.end(), pid), s_suspended.end());
+            }
+        }
+
         WP_App_ProcessPayload(&msg);
     }
+}
+
+void PosixDebugger_ClrStarted()
+{
+    s_suspended.clear();
 }
 
 void PosixDebugger_ForwardOutput(const char *text, size_t len)

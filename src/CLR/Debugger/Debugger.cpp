@@ -13,6 +13,9 @@
 #include <corlib_native.h>
 #include <target_common.h>
 #include <nanoHAL_StorageOperation.h>
+#if defined(PLATFORM_POSIX_HOST)
+#include <WireProtocol_HAL_Interface_Posix.h>
+#endif
 
 #define __min(a, b) (((a) < (b)) ? (a) : (b))
 
@@ -45,7 +48,8 @@ static_assert(
 // Heap block references exchanged with the debugger over the wire protocol are 32-bit handles.
 // On 32-bit platforms the handle is the pointer itself.
 // On 64-bit platforms it's the offset from the managed heap base, biased so that 0 stays reserved for nullptr.
-// The mapping is linear, so the debugger can do arithmetic on handles (e.g. +4/-4) and still round-trip them.
+// The mapping is linear, so the debugger can do arithmetic on handles (e.g. +4/-4) and still round-trip them. On posix
+// only handles handed out during the current stop decode (IsIssuedHandle): a round trip must come back to one.
 // 0xFFFFFFFF is reserved for the "no reference" sentinel (CLR_RT_HeapBlock *)-1 and never decodes to a heap block.
 
 static const CLR_UINT32 c_HeapBlockHandleSentinel = 0xFFFFFFFFu;
@@ -63,6 +67,149 @@ static CLR_RT_HeapBlock *ValidateHeapBlockAddress(uintptr_t address)
 
     return nullptr;
 }
+
+#if defined(PLATFORM_POSIX_HOST)
+
+// What the debugger may dereference (task 0010): handles and string windows handed out during the current stop,
+// while the program stays stopped and no collection has run since. A handle the debugger made up, or kept from an
+// earlier stop, could name an interior, freed, moved or popped block. They are forgotten when the stop ends
+// (Execution_ChangeConditions, PosixDebugger_InvalidateHandles), and whenever a collection or compaction runs.
+//
+// Strings: a 64-bit text pointer doesn't fit Debugging_Value's 32 bits, so a string gets a window address instead,
+// and Monitor_ReadMemory serves reads inside a window (the host fetches strings longer than the inline value there).
+
+static const size_t c_IssuedHandles = 4096;
+static const size_t c_StringWindows = 64;
+static const CLR_UINT32 c_StringWindowBase = 0x40000000u;
+static const CLR_UINT32 c_StringWindowSize = 0x00100000u;
+
+struct StringWindow
+{
+    const char *text;
+    CLR_UINT32 length;
+};
+
+static CLR_UINT32 s_issuedHandles[c_IssuedHandles];
+static size_t s_issuedCount;
+static StringWindow s_stringWindows[c_StringWindows];
+static size_t s_stringWindowCount;
+static CLR_UINT32 s_stopEpoch;
+static CLR_UINT32 s_issuedEpoch;
+static CLR_UINT32 s_issuedCollections;
+static CLR_UINT32 s_issuedCompactions;
+
+void PosixDebugger_InvalidateHandles()
+{
+    s_stopEpoch++;
+}
+
+// Whether what was issued is still usable; forgets it when it isn't.
+static bool IssuedStillValid()
+{
+    const bool collected = s_issuedCollections != g_CLR_RT_GarbageCollector.m_numberOfGarbageCollections ||
+                           s_issuedCompactions != g_CLR_RT_GarbageCollector.m_numberOfCompactions;
+    if (s_issuedEpoch != s_stopEpoch || collected)
+    {
+        s_issuedCount = 0;
+        s_stringWindowCount = 0;
+        s_issuedEpoch = s_stopEpoch;
+        s_issuedCollections = g_CLR_RT_GarbageCollector.m_numberOfGarbageCollections;
+        s_issuedCompactions = g_CLR_RT_GarbageCollector.m_numberOfCompactions;
+    }
+
+    return CLR_EE_DBG_IS(Stopped);
+}
+
+// Only while stopped: one handed out while the program runs could outlive what it names into the next stop.
+static void IssueHandle(CLR_UINT32 handle)
+{
+    if (!IssuedStillValid())
+    {
+        return;
+    }
+
+    for (size_t i = 0; i < s_issuedCount; i++)
+    {
+        if (s_issuedHandles[i] == handle)
+        {
+            return;
+        }
+    }
+
+    // when full, the oldest go first
+    if (s_issuedCount == c_IssuedHandles)
+    {
+        memmove(s_issuedHandles, s_issuedHandles + 1, sizeof(s_issuedHandles[0]) * (c_IssuedHandles - 1));
+        s_issuedCount--;
+    }
+
+    s_issuedHandles[s_issuedCount++] = handle;
+}
+
+static bool IsIssuedHandle(CLR_UINT32 handle)
+{
+    if (!IssuedStillValid())
+    {
+        return false;
+    }
+
+    for (size_t i = 0; i < s_issuedCount; i++)
+    {
+        if (s_issuedHandles[i] == handle)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// The window address for a string's text, or 0 if it has none (too long, or every window taken).
+static CLR_UINT32 IssueStringWindow(const char *text, CLR_UINT32 length)
+{
+    if (!IssuedStillValid() || length >= c_StringWindowSize)
+    {
+        return 0;
+    }
+
+    for (size_t i = 0; i < s_stringWindowCount; i++)
+    {
+        if (s_stringWindows[i].text == text)
+        {
+            return c_StringWindowBase + (CLR_UINT32)i * c_StringWindowSize;
+        }
+    }
+
+    if (s_stringWindowCount == c_StringWindows)
+    {
+        return 0;
+    }
+
+    s_stringWindows[s_stringWindowCount] = {text, length};
+    return c_StringWindowBase + (CLR_UINT32)(s_stringWindowCount++) * c_StringWindowSize;
+}
+
+// Copies [address, address + length) of a string window into buf; false unless the range is inside one.
+static bool ReadStringWindow(CLR_UINT32 address, CLR_UINT32 length, CLR_UINT8 *buf)
+{
+    if (address < c_StringWindowBase || !IssuedStillValid())
+    {
+        return false;
+    }
+
+    const CLR_UINT32 index = (address - c_StringWindowBase) / c_StringWindowSize;
+    const CLR_UINT32 offset = (address - c_StringWindowBase) % c_StringWindowSize;
+    if (index >= s_stringWindowCount || offset > s_stringWindows[index].length ||
+        length > s_stringWindows[index].length - offset)
+    {
+        return false;
+    }
+
+    memcpy(buf, s_stringWindows[index].text + offset, length);
+    return true;
+}
+
+#endif // PLATFORM_POSIX_HOST
 
 #if UINTPTR_MAX > 0xFFFFFFFFu
 
@@ -90,7 +237,11 @@ static CLR_UINT32 HeapBlockToHandle(const void *ptr)
         return 0;
     }
 
-    return (CLR_UINT32)(address - base + c_HeapBlockHandleBias);
+    const CLR_UINT32 handle = (CLR_UINT32)(address - base + c_HeapBlockHandleBias);
+#if defined(PLATFORM_POSIX_HOST)
+    IssueHandle(handle);
+#endif
+    return handle;
 }
 
 static CLR_RT_HeapBlock *HandleToHeapBlock(CLR_UINT32 handle)
@@ -99,6 +250,13 @@ static CLR_RT_HeapBlock *HandleToHeapBlock(CLR_UINT32 handle)
     {
         return nullptr;
     }
+
+#if defined(PLATFORM_POSIX_HOST)
+    if (!IsIssuedHandle(handle))
+    {
+        return nullptr;
+    }
+#endif
 
     return ValidateHeapBlockAddress((uintptr_t)s_CLR_RT_Heap.location + (uintptr_t)handle - c_HeapBlockHandleBias);
 }
@@ -222,6 +380,12 @@ HRESULT CLR_DBG_Debugger::CreateInstance()
     memset(g_CLR_DBG_Debugger->m_messaging, 0, sizeof(CLR_Messaging));
 
     NANOCLR_CHECK_HRESULT(g_CLR_DBG_Debugger->Debugger_Initialize(HalSystemConfig.DebuggerPort));
+
+#if defined(PLATFORM_POSIX_HOST) && defined(NANOCLR_ENABLE_SOURCELEVELDEBUGGING)
+    // a (re)started CLR: the heap, the threads and their pids are new
+    PosixDebugger_InvalidateHandles();
+    PosixDebugger_ClrStarted();
+#endif
 
     BlockStorageStream stream;
     memset(&stream, 0, sizeof(BlockStorageStream));
@@ -549,6 +713,9 @@ bool CLR_DBG_Debugger::Monitor_Ping(WP_Message *msg)
         else
         {
             CLR_EE_DBG_CLR(Stopped);
+#if defined(PLATFORM_POSIX_HOST) && defined(NANOCLR_ENABLE_SOURCELEVELDEBUGGING)
+            PosixDebugger_InvalidateHandles();
+#endif
         }
     }
 
@@ -995,7 +1162,15 @@ void CLR_DBG_Debugger::AccessMemory(
 
 #if defined(PLATFORM_POSIX_HOST)
         // a 32-bit wire address is not a pointer in a 64-bit process, and the process's memory is not the
-        // debugger's to read or write: only block storage (the deployment region) is accessible
+        // debugger's to read or write: only block storage (the deployment region) and, for reading, the windows
+        // onto the strings this stop has shown are accessible
+#if defined(NANOCLR_ENABLE_SOURCELEVELDEBUGGING)
+        if (mode == AccessMemory_Read && ReadStringWindow(sectAddr, lengthInBytes, buf))
+        {
+            *errorCode = AccessMemoryErrorCode_NoError;
+            return;
+        }
+#endif
         (void)sectAddr;
         *errorCode = AccessMemoryErrorCode_PermissionDenied;
         return;
@@ -1504,6 +1679,14 @@ bool CLR_DBG_Debugger::Debugging_Execution_ChangeConditions(WP_Message *msg)
     // if there is anything to change, apply the changes
     if (cmd->FlagsToSet || cmd->FlagsToReset)
     {
+#if defined(PLATFORM_POSIX_HOST) && defined(NANOCLR_ENABLE_SOURCELEVELDEBUGGING)
+        if ((newConditions & CLR_RT_ExecutionEngine::c_fDebugger_Stopped) == 0)
+        {
+            // the program runs on: this stop's handles and string windows lapse
+            PosixDebugger_InvalidateHandles();
+        }
+#endif
+
         // update conditions
         g_CLR_RT_ExecutionEngine.m_iDebugger_Conditions = newConditions;
 
@@ -1936,8 +2119,12 @@ static bool FillValues(
 
             if (text != nullptr)
             {
-                dst->m_charsInString = (CLR_UINT32)(uintptr_t)text;
                 dst->m_bytesInString = (CLR_UINT32)hal_strlen_s(text);
+#if defined(PLATFORM_POSIX_HOST)
+                dst->m_charsInString = IssueStringWindow(text, dst->m_bytesInString);
+#else
+                dst->m_charsInString = (CLR_UINT32)(uintptr_t)text;
+#endif
 
                 hal_strncpy_s(
                     (char *)dst->m_builtinValue,
@@ -2364,6 +2551,10 @@ bool CLR_DBG_Debugger::Debugging_Thread_Kill(WP_Message *msg)
     if (th)
     {
         th->Terminate();
+#if defined(PLATFORM_POSIX_HOST)
+        // its frames, and handles to their arguments and locals, may be released now, without a collection
+        PosixDebugger_InvalidateHandles();
+#endif
 
         cmdReply.m_result = 1;
     }
@@ -3024,6 +3215,13 @@ bool CLR_DBG_Debugger::Debugging_Value_GetField(WP_Message *msg)
             if (offset >= dFields)
             {
                 offset -= dFields;
+#if defined(PLATFORM_POSIX_HOST)
+                // past the class's own fields: the offset came from the wire
+                if (offset >= iFields)
+                {
+                    return false;
+                }
+#endif
                 break;
             }
 
@@ -3079,6 +3277,15 @@ bool CLR_DBG_Debugger::Debugging_Value_GetField(WP_Message *msg)
                 break;
 
             default:
+#if defined(PLATFORM_POSIX_HOST)
+                // Only a field slot of this object: the offset came from the wire, or from a field of any class.
+                // Otherwise the slot's handle would be issued, and Value_Assign could write past the object.
+                if ((blk->DataType() != DATATYPE_CLASS && blk->DataType() != DATATYPE_VALUETYPE) ||
+                    cmd->m_offset >= blk->DataSize())
+                {
+                    return false;
+                }
+#endif
                 blk = &blk[cmd->m_offset];
                 break;
         }
