@@ -300,6 +300,7 @@ IPv4 addresses exposed by the managed snapshot.
   - `--wait-for-debugger` stops before the assemblies load, until a debugger resumes the program. A client that
     connects and leaves before then doesn't start it.
   - `--debug-after-exit` keeps serving the debugger after the program ends.
+  - `--deploy-size MiB` (1 to 256, default 16) sizes the deployment region below.
 - **Transport** (`WireProtocol_HAL_Interface.cpp`):
   - **One client at a time.** A second one is closed at once.
   - **Receiving.** A reader thread frames packets (marker; size at most `WP_PACKET_SIZE`) into a queue of 64
@@ -359,12 +360,33 @@ IPv4 addresses exposed by the managed snapshot.
   passing, I2C and GPIO. Access to the endpoint is the whole boundary. Use the Unix socket, or loopback plus an SSH
   tunnel with pinned host keys.
 - **Not yet.**
-  - There is no deployment region (step 3): `Monitor_FlashSectorMap` is empty, and the memory map is zero-length.
   - Set Next Statement (`Debugging_Stack_SetIP`) is refused, see above.
   - Strings can't be changed from the debugger (hosts write them through `Monitor_WriteMemory`), so function
     evaluation with string arguments doesn't work either, and `Debugging_Value_SetBlock` (editing a local) does
     nothing, as upstream (`SetBlockHelper` is commented out).
   - A client that half-closes its connection is disconnected; requests it sent before are dropped.
+- **Deployment** (`Target_BlockStorage_Deploy.cpp`, in place of the block storage stubs). A run with
+  `--debug-listen` has one RAM deployment region, so a debugger deploys as it does to an MCU's flash:
+  - `Monitor_FlashSectorMap` reports it as deployment blocks of 64 KiB at addresses from 0 (offsets into the
+    region, not pointers), and `Monitor_MemoryMap` as flash.
+  - `Monitor_EraseMemory` fills a block with 0xFF; `Monitor_WriteMemory` and `Monitor_CheckMemory` (CRC32) work on
+    the region. A range that runs past its end is refused whole (upstream stops at the end and reports success).
+    Reading it stays refused, as upstream does for deployment blocks.
+  - The region is not XIP: the CLR copies each deployed assembly into the managed heap when it loads it, so
+    rewriting the region never touches running code.
+  - A ClrOnly reboot (`Monitor_Reboot` with `c_ClrOnly`, as the host sends after deploying) restarts the CLR in
+    this process. The client stays connected and gets the Ping the CLR sends on start. The command-line
+    assemblies are kept; the deployed ones load first and replace any of the same name (the host deploys
+    mscorlib and the program too), and the run says so (`<name>: the deployed assembly replaces the command
+    line's`).
+  - On that reboot (`NANO_POSIX_QNX_IPC`) the program's QNX channels and connections are closed as `Close` and
+    `Dispose` would: pending senders get `EBADF`, and the names are detached (waited for, up to 2 s), so the next
+    program can attach them again. I2C and GPIO descriptors the program left open stay open until the process ends.
+    Without the debugger option a ClrOnly reboot does neither, as before.
+  - Loading stops at the first deployed assembly that fails (for example a native contract mismatch), as upstream:
+    the later ones are not loaded, and the command line's copies run instead.
+  - The region lives as long as the process, and starts erased. Allocating it can fail (QNX commits it at once):
+    the run then says so and has no deployment region.
 - **Stack frames** are numbered from the outermost (`Main` is 0); a breakpoint hit's `m_depth` is its frame's
   number, and `Thread_Stack` lists the frames outermost first.
 - Test: QCLR `tools/nf_debug_test.py`.
@@ -1139,5 +1161,4 @@ Not included (require a network stack or platform filesystem not present on the 
 - macOS and Linux networking is IPv4-only; TLS clients and HTTPS servers are supported with the limitations above.
 - No managed filesystem (`System.IO.FileSystem`) — PAL filesystem calls are no-ops.
 - `System.Device.Gpio/I2c/Spi` and `System.IO.Ports` native methods throw `NotImplementedException`.
-- Wire Protocol transport is connected only with `NANO_POSIX_ENABLE_DEBUGGER` (see above), and there is no
-  deployment over it yet.
+- Wire Protocol transport and deployment over it exist only with `NANO_POSIX_ENABLE_DEBUGGER` (see above).

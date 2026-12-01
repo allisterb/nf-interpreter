@@ -227,6 +227,12 @@ list(APPEND NANOCLR_POSIX_SOURCES
 # ─── Shared library target ───────────────────────────────────────────────────
 # Produces nanoFramework.nanoCLR.dylib (macOS) / .so (Linux) loaded by the
 # .NET nanoclr global tool via P/Invoke.
+# The debugger deploys into a RAM block storage region instead of the stubs.
+if(NANO_POSIX_ENABLE_DEBUGGER)
+    list(REMOVE_ITEM NANOCLR_POSIX_SOURCES Target_BlockStorage.cpp)
+    list(APPEND NANOCLR_POSIX_SOURCES Target_BlockStorage_Deploy.cpp)
+endif()
+
 add_library(nanoFramework.nanoCLR SHARED ${NANOCLR_POSIX_SOURCES})
 
 target_compile_features(nanoFramework.nanoCLR PRIVATE cxx_std_20)

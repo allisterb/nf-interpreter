@@ -961,6 +961,18 @@ void CLR_DBG_Debugger::AccessMemory(
     {
         const DeviceBlockInfo *deviceInfo = BlockStorageDevice_GetDeviceInfo(m_deploymentStorageDevice);
 
+#if defined(PLATFORM_POSIX_HOST)
+        // the whole range, or nothing: otherwise the block loop below stops at the region's end and reports success
+        // (and Check would allocate the full wire length)
+        const BlockRegionInfo *last = &deviceInfo->Regions[deviceInfo->NumRegions - 1];
+        const uint64_t regionEnd = (uint64_t)last->Start + (uint64_t)last->NumBlocks * last->BytesPerBlock;
+        if ((uint64_t)location + lengthInBytes > regionEnd)
+        {
+            *errorCode = AccessMemoryErrorCode_PermissionDenied;
+            return;
+        }
+#endif
+
         // start from the block where the sector sits.
         ByteAddress accessAddress = location;
 

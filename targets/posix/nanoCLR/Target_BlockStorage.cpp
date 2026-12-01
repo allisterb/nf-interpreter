@@ -85,9 +85,3 @@ bool BlockStorageStream_Erase(BlockStorageStream *s, unsigned int n) { (void)s; 
 bool BlockStorageStream_Seek(BlockStorageStream *s, unsigned int o, SeekOrigin r) { (void)s; (void)o; (void)r; return false; }
 bool BlockStorageStream_NextStream(BlockStorageStream *s) { (void)s; return false; }
 bool BlockStorageStream_PrevStream(BlockStorageStream *s) { (void)s; return false; }
-#if defined(NANOCLR_POSIX_DEBUGGER)
-// used by the debugger's deployment commands
-bool BlockStorageStream_InitializeWithBlockStorageDevice(BlockStorageStream *s, uint32_t u, BlockStorageDevice *d)
-{ (void)s; (void)u; (void)d; return false; }
-unsigned int BlockStorageStream_CurrentAddress(BlockStorageStream *s) { (void)s; return 0; }
-#endif

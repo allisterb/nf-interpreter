@@ -770,6 +770,49 @@ namespace QnxIpc
         CloseConnection(*connection);
     }
 
+#if defined(NANOCLR_POSIX_DEBUGGER)
+    void CloseAll()
+    {
+        std::vector<std::shared_ptr<Channel>> channels;
+        for (auto it = s_channels.begin(); it != s_channels.end();)
+        {
+            channels.push_back(it->second);
+            ChannelClose((it++)->first);
+        }
+
+        std::vector<int> connections;
+        for (const auto &entry : s_connections)
+        {
+            connections.push_back(entry.first);
+        }
+
+        for (const int handle : connections)
+        {
+            Disconnect(handle);
+        }
+
+        // A receive thread drops its reference after DestroyChannel (name_detach): wait for that, so the next program
+        // can attach the same names. Bounded, in case a thread is stuck.
+        for (int waited = 0; waited < 2000; waited++)
+        {
+            bool done = true;
+            for (const auto &channel : channels)
+            {
+                done = done && channel.use_count() == 1;
+            }
+
+            if (done)
+            {
+                return;
+            }
+
+            usleep(1000);
+        }
+
+        std::fprintf(stderr, "[IPC] some channels were still closing when the CLR restarted\n");
+    }
+#endif
+
     int SendBegin(int handle, const uint8_t *message, size_t length, size_t replyCapacity, void *&operation)
     {
         std::shared_ptr<Connection> connection = FindConnection(handle);

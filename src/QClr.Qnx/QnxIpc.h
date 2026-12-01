@@ -85,6 +85,13 @@ namespace QnxIpc
 
     // Test hook: a native thread queues count pulses (code, value = 0..count-1) at the interval.
     int TestPost(int handle, int code, int count, int intervalMicroseconds);
+
+#if defined(NANOCLR_POSIX_DEBUGGER)
+    // Before a ClrOnly reboot: closes every channel and connection the program left open, as Close and Dispose do,
+    // and waits (up to 2 s) until the channels' names are detached. Sends already queued still finish on their
+    // workers.
+    void CloseAll();
+#endif
 } // namespace QnxIpc
 
 #endif // QCLR_QNX_IPC_H

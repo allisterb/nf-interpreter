@@ -9,7 +9,7 @@
 // Usage:
 //   nanoFramework.nanoCLR.test [--ca-bundle path] [--gc-profile batch|interactive|lowlatency]
 //                              [--debug-listen unix:/path|[addr:]port [--debug-allow-remote]
-//                               [--wait-for-debugger] [--debug-after-exit]] [--assemblies]
+//                               [--wait-for-debugger] [--debug-after-exit] [--deploy-size MiB]] [--assemblies]
 //                              file1.pe [file2.pe ...]
 //
 // --gc-profile sets NANOCLR_GC_PROFILE and needs a NANO_POSIX_GC_INCREMENTAL=ON build.
@@ -17,7 +17,9 @@
 // Unix-domain socket (mode 0600, in a directory only this user can write) or a TCP port on 127.0.0.1, or on addr,
 // which must be a loopback address unless --debug-allow-remote is given. There is no authentication: whoever
 // connects controls this process. --wait-for-debugger stops before Main until a debugger resumes the program;
-// --debug-after-exit keeps serving the debugger after the program ends.
+// --debug-after-exit keeps serving the debugger after the program ends. --deploy-size sets the RAM region a
+// debugger deploys assemblies into (default 16 MiB); a ClrOnly reboot loads them, replacing the command line's of the
+// same name.
 //
 // All positional arguments (and arguments after --assemblies) that end in
 // .pe are treated as managed assembly files to load before running the CLR.
@@ -110,11 +112,24 @@ int main(int argc, char **argv)
     bool debugAllowRemote = false;
     bool waitForDebugger = false;
     bool debugAfterExit = false;
+    const char *deploySize = nullptr;
 #endif
 
     for (int i = 1; i < argc; i++)
     {
 #if defined(NANOCLR_POSIX_DEBUGGER)
+        if (std::strcmp(argv[i], "--deploy-size") == 0)
+        {
+            char *end = nullptr;
+            const long mib = i + 1 < argc ? std::strtol(argv[i + 1], &end, 10) : 0;
+            if (deploySize != nullptr || i + 1 >= argc || *end != '\0' || mib < 1 || mib > 256)
+            {
+                std::cerr << "error: --deploy-size requires a size in MiB from 1 to 256, once\n";
+                return 1;
+            }
+            deploySize = argv[++i];
+            continue;
+        }
         if (std::strcmp(argv[i], "--debug-listen") == 0)
         {
             if (debugListen != nullptr || i + 1 >= argc || argv[i + 1][0] == '\0' ||
@@ -200,18 +215,23 @@ int main(int argc, char **argv)
     }
 
 #if defined(NANOCLR_POSIX_DEBUGGER)
-    if ((debugAllowRemote || waitForDebugger || debugAfterExit) && debugListen == nullptr)
+    if ((debugAllowRemote || waitForDebugger || debugAfterExit || deploySize != nullptr) && debugListen == nullptr)
     {
-        std::cerr << "error: --debug-allow-remote, --wait-for-debugger and --debug-after-exit need --debug-listen\n";
+        std::cerr << "error: --debug-allow-remote, --wait-for-debugger, --debug-after-exit and --deploy-size need "
+                     "--debug-listen\n";
         return 1;
     }
 
-    // Read by the debugger transport at startup. Only these flags open an endpoint, never the inherited environment.
+    // Read by the debugger transport and the deployment region at startup. Only these flags open an endpoint, never
+    // the inherited environment.
     const int listenSet =
         debugListen != nullptr ? setenv("NANOCLR_DEBUG_LISTEN", debugListen, 1) : unsetenv("NANOCLR_DEBUG_LISTEN");
     const int remoteSet =
         debugAllowRemote ? setenv("NANOCLR_DEBUG_ALLOW_REMOTE", "1", 1) : unsetenv("NANOCLR_DEBUG_ALLOW_REMOTE");
-    if (listenSet != 0 || remoteSet != 0)
+    const int deploySet = deploySize != nullptr
+                              ? setenv("NANOCLR_DEPLOY_SIZE", std::to_string(std::atol(deploySize) << 20).c_str(), 1)
+                              : unsetenv("NANOCLR_DEPLOY_SIZE");
+    if (listenSet != 0 || remoteSet != 0 || deploySet != 0)
     {
         std::cerr << "error: cannot configure the debugger: " << std::strerror(errno) << "\n";
         return 1;

@@ -14,6 +14,9 @@
 #include <nanoCLR_Application.h>
 #include <nanoCLR_Hardware.h>
 #include "nanoCLR_native.h"
+#if defined(NANOCLR_POSIX_DEBUGGER) && defined(NANOCLR_QNX_IPC)
+#include "QnxIpc.h"
+#endif
 
 #include <map>
 #include <string>
@@ -427,6 +430,29 @@ struct Settings
         NANOCLR_NOCLEANUP();
     }
 
+#if defined(NANOCLR_POSIX_DEBUGGER)
+    // Whether an assembly of this one's name was loaded from the deployment region.
+    bool IsDeployed(const CLR_RECORD_ASSEMBLY *header)
+    {
+        CLR_RT_Assembly *assm;
+        if (FAILED(CLR_RT_Assembly::CreateInstance(header, assm)))
+        {
+            return false;
+        }
+
+        const CLR_RT_Assembly *loaded = g_CLR_RT_TypeSystem.FindAssembly(assm->name, nullptr, false);
+        const bool deployed = loaded != nullptr && (loaded->flags & CLR_RT_Assembly::Deployed) != 0;
+        assm->DestroyInstance();
+
+        if (deployed)
+        {
+            CLR_Debug::Printf("   %s: the deployed assembly replaces the command line's\r\n", loaded->name);
+        }
+
+        return deployed;
+    }
+#endif
+
     HRESULT Load()
     {
         NANOCLR_HEADER();
@@ -442,6 +468,15 @@ struct Settings
             m_configured = true;
         }
 
+#if defined(NANOCLR_POSIX_DEBUGGER)
+        // What a debugger deployed comes first, and replaces the command-line assembly of the same name: the
+        // debugger deploys mscorlib and the program as well, and the first assembly of a name is the one that binds.
+#if !defined(BUILD_RTM)
+        CLR_Debug::Printf("Loading Deployment Assemblies.\r\n");
+#endif
+        (void)LoadDeploymentAssemblies(BlockUsage_DEPLOYMENT);
+#endif
+
 #if !defined(BUILD_RTM)
         CLR_Debug::Printf("Loading Assemblies.\r\n");
 #endif
@@ -451,15 +486,23 @@ struct Settings
             const CLR_RT_Buffer *buf = it.second;
             const CLR_RECORD_ASSEMBLY *header = (const CLR_RECORD_ASSEMBLY *)&(*buf)[0];
             CLR_RT_Assembly *assm;
+#if defined(NANOCLR_POSIX_DEBUGGER)
+            if (IsDeployed(header))
+            {
+                continue;
+            }
+#endif
             NANOCLR_CHECK_HRESULT(LoadAssembly(header, assm));
         }
 
+#if !defined(NANOCLR_POSIX_DEBUGGER)
 #if !defined(BUILD_RTM)
         CLR_Debug::Printf("Loading Deployment Assemblies.\r\n");
 #endif
 
         // Deployment assemblies – allowed to fail on POSIX (no flash storage).
         (void)LoadDeploymentAssemblies(BlockUsage_DEPLOYMENT);
+#endif
 
 #if !defined(BUILD_RTM)
         CLR_Debug::Printf("Resolving.\r\n");
@@ -484,7 +527,11 @@ struct Settings
         NANOCLR_CLEANUP_END();
     }
 
+#if defined(NANOCLR_POSIX_DEBUGGER)
+    void Cleanup(bool keepAssemblies = false)
+#else
     void Cleanup()
+#endif
     {
         if (m_engineCreated)
         {
@@ -499,6 +546,15 @@ struct Settings
             memset(&g_CLR_HW_Hardware, 0, sizeof(g_CLR_HW_Hardware));
             m_engineCreated = false;
         }
+
+#if defined(NANOCLR_POSIX_DEBUGGER)
+        // a ClrOnly reboot loads the command-line assemblies again, with whatever the debugger deployed
+        if (keepAssemblies)
+        {
+            m_fInitialized = false;
+            return;
+        }
+#endif
 
         for (auto &it : m_assemblies)
             delete it.second;
@@ -625,7 +681,15 @@ extern "C" void ClrStartup(CLR_SETTINGS params)
 
                 params.WaitForDebugger = CLR_EE_REBOOT_IS(WaitForDebugger);
 
+#if defined(NANOCLR_POSIX_DEBUGGER)
+#if defined(NANOCLR_QNX_IPC)
+                // the program's channels would outlive it: their threads, their names, their pending senders
+                QnxIpc::CloseAll();
+#endif
+                s_ClrSettings.Cleanup(true);
+#else
                 s_ClrSettings.Cleanup();
+#endif
 
                 nanoHAL_Uninitialize(false);
                 nanoHAL_Initialize();
