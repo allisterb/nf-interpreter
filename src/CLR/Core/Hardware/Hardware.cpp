@@ -4,6 +4,9 @@
 // See LICENSE file in the project root for full license information.
 //
 #include <nanoCLR_Hardware.h>
+#if defined(NANOCLR_POSIX_DEBUGGER)
+#include <WireProtocol_HAL_Interface_Posix.h>
+#endif
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -104,6 +107,11 @@ void CLR_HW_Hardware::ProcessActivity()
 
     uint32_t events = ::Events_Get(m_wakeupEvents);
     uint32_t eventsCLR = 0;
+
+#if defined(NANOCLR_POSIX_DEBUGGER)
+    // Every call, not only on the wake flag: the queue outlives a ClrOnly reboot, which clears the flags.
+    PosixDebugger_ProcessQueue();
+#endif
 
     if (events & m_DebuggerEventsMask)
     {

@@ -14,6 +14,9 @@
 #include <nanoCLR_Runtime.h>
 #include <nanoHAL_ConfigurationManager.h>
 #include "nanoCLR_native.h"
+#if defined(NANOCLR_POSIX_DEBUGGER)
+#include "WireProtocol_HAL_Interface_Posix.h"
+#endif
 
 // ---------------------------------------------------------------------------
 // CLR debug output — override the weak no-op from Diagnostics_stub.cpp so
@@ -26,6 +29,11 @@ void CLR_Debug::Emit(const char *text, int len)
 {
     if (text == nullptr)
         return;
+
+#if defined(NANOCLR_POSIX_DEBUGGER)
+    // also to a connected debugger's output window, as Monitor_Message
+    PosixDebugger_ForwardOutput(text, len < 0 ? strlen(text) : (size_t)len);
+#endif
 
     if (g_DebugPrintCallback != nullptr)
     {
@@ -177,6 +185,7 @@ extern "C" void ConfigurationManager_GetSystemSerialNumber(char *serialNumber, s
 // but does not connect a real transport.  These stubs satisfy the link.
 // ---------------------------------------------------------------------------
 
+#if !defined(NANOCLR_POSIX_DEBUGGER)
 extern "C" void WP_Message_PrepareReception()
 {
     // No-op: no wire protocol transport on POSIX host.
@@ -186,3 +195,4 @@ extern "C" void WP_Message_Process()
 {
     // No-op: no wire protocol transport on POSIX host.
 }
+#endif

@@ -7,10 +7,17 @@
 // Calls through the public exported API — no direct CLR symbols.
 //
 // Usage:
-//   nanoFramework.nanoCLR.test [--ca-bundle path] [--gc-profile batch|interactive|lowlatency] [--assemblies]
+//   nanoFramework.nanoCLR.test [--ca-bundle path] [--gc-profile batch|interactive|lowlatency]
+//                              [--debug-listen unix:/path|[addr:]port [--debug-allow-remote]
+//                               [--wait-for-debugger] [--debug-after-exit]] [--assemblies]
 //                              file1.pe [file2.pe ...]
 //
 // --gc-profile sets NANOCLR_GC_PROFILE and needs a NANO_POSIX_GC_INCREMENTAL=ON build.
+// The debugger flags need a NANO_POSIX_ENABLE_DEBUGGER=ON build. --debug-listen opens the debugger endpoint: a
+// Unix-domain socket (mode 0600, in a directory only this user can write) or a TCP port on 127.0.0.1, or on addr,
+// which must be a loopback address unless --debug-allow-remote is given. There is no authentication: whoever
+// connects controls this process. --wait-for-debugger stops before Main until a debugger resumes the program;
+// --debug-after-exit keeps serving the debugger after the program ends.
 //
 // All positional arguments (and arguments after --assemblies) that end in
 // .pe are treated as managed assembly files to load before running the CLR.
@@ -98,9 +105,43 @@ int main(int argc, char **argv)
     std::vector<std::string> peFiles;
     const char *caBundlePath = nullptr;
     const char *gcProfile = nullptr;
+#if defined(NANOCLR_POSIX_DEBUGGER)
+    const char *debugListen = nullptr;
+    bool debugAllowRemote = false;
+    bool waitForDebugger = false;
+    bool debugAfterExit = false;
+#endif
 
     for (int i = 1; i < argc; i++)
     {
+#if defined(NANOCLR_POSIX_DEBUGGER)
+        if (std::strcmp(argv[i], "--debug-listen") == 0)
+        {
+            if (debugListen != nullptr || i + 1 >= argc || argv[i + 1][0] == '\0' ||
+                std::strncmp(argv[i + 1], "--", 2) == 0)
+            {
+                std::cerr << "error: --debug-listen requires one endpoint (unix:/path or [addr:]port), once\n";
+                return 1;
+            }
+            debugListen = argv[++i];
+            continue;
+        }
+        if (std::strcmp(argv[i], "--debug-allow-remote") == 0)
+        {
+            debugAllowRemote = true;
+            continue;
+        }
+        if (std::strcmp(argv[i], "--wait-for-debugger") == 0)
+        {
+            waitForDebugger = true;
+            continue;
+        }
+        if (std::strcmp(argv[i], "--debug-after-exit") == 0)
+        {
+            debugAfterExit = true;
+            continue;
+        }
+#endif
         if (std::strcmp(argv[i], "--ca-bundle") == 0)
         {
 #if NANOCLR_USE_HOST_OS_SOCKETS
@@ -158,6 +199,25 @@ int main(int argc, char **argv)
         return 1;
     }
 
+#if defined(NANOCLR_POSIX_DEBUGGER)
+    if ((debugAllowRemote || waitForDebugger || debugAfterExit) && debugListen == nullptr)
+    {
+        std::cerr << "error: --debug-allow-remote, --wait-for-debugger and --debug-after-exit need --debug-listen\n";
+        return 1;
+    }
+
+    // Read by the debugger transport at startup. Only these flags open an endpoint, never the inherited environment.
+    const int listenSet =
+        debugListen != nullptr ? setenv("NANOCLR_DEBUG_LISTEN", debugListen, 1) : unsetenv("NANOCLR_DEBUG_LISTEN");
+    const int remoteSet =
+        debugAllowRemote ? setenv("NANOCLR_DEBUG_ALLOW_REMOTE", "1", 1) : unsetenv("NANOCLR_DEBUG_ALLOW_REMOTE");
+    if (listenSet != 0 || remoteSet != 0)
+    {
+        std::cerr << "error: cannot configure the debugger: " << std::strerror(errno) << "\n";
+        return 1;
+    }
+#endif
+
     // ── Load assemblies into the CLR before starting ─────────────────────────
     for (const auto &path : peFiles)
     {
@@ -188,8 +248,13 @@ int main(int argc, char **argv)
     // ── Run the CLR ──────────────────────────────────────────────────────────
     NANO_CLR_SETTINGS settings{};
     settings.MaxContextSwitches = 50;
+#if defined(NANOCLR_POSIX_DEBUGGER)
+    settings.WaitForDebugger = waitForDebugger;
+    settings.EnterDebuggerLoopAfterExit = debugAfterExit;
+#else
     settings.WaitForDebugger = false;
     settings.EnterDebuggerLoopAfterExit = false;
+#endif
     settings.PerformGarbageCollection = false;
     settings.PerformHeapCompaction = false;
 

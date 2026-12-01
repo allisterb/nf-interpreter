@@ -19,6 +19,9 @@
 // from nanoHAL_Time.h, which isn't included for the virtual device
 // (without this prototype C assumes an int return and truncates the 64-bit time)
 uint64_t HAL_Time_SysTicksToTime(uint64_t sysTicks);
+#elif defined(PLATFORM_POSIX_HOST)
+// the posix nanoHAL_v2.h doesn't include it
+#include <nanoHAL_Time.h>
 #endif
 
 static uint16_t _lastOutboundMessage = 0;

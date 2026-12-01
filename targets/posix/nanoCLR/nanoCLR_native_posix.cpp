@@ -20,6 +20,10 @@
 #include <cstdlib>
 #include <cstring>
 
+#if defined(NANOCLR_POSIX_DEBUGGER)
+#include "WireProtocol_HAL_Interface_Posix.h"
+#endif
+
 // ── Forward declarations of impls that live in CLRStartup.cpp ───────────────
 HRESULT nanoCLR_LoadAssemblyImpl(const char16_t *name, const uint8_t *data, size_t size);
 HRESULT nanoCLR_LoadAssembliesSetImpl(const uint8_t *data, size_t size);
@@ -70,6 +74,17 @@ int nanoCLR_RunWithStatus(NANO_CLR_SETTINGS nanoClrSettings)
     BlockStorage_AddDevices();
     BlockStorageList_InitializeDevices();
 
+#if defined(NANOCLR_POSIX_DEBUGGER)
+    if (!PosixDebugger_Start(nanoClrSettings.WaitForDebugger))
+    {
+#if NANOCLR_USE_HOST_OS_SOCKETS
+        Network_Uninitialize();
+#endif
+        nanoHAL_Uninitialize(false);
+        return EXIT_FAILURE;
+    }
+#endif
+
     CLR_SETTINGS clrSettings;
     memset(&clrSettings, 0, sizeof(CLR_SETTINGS));
 
@@ -82,6 +97,10 @@ int nanoCLR_RunWithStatus(NANO_CLR_SETTINGS nanoClrSettings)
     // managed host but are intentionally not forwarded here.
 
     ClrStartup(clrSettings);
+
+#if defined(NANOCLR_POSIX_DEBUGGER)
+    PosixDebugger_Stop();
+#endif
 
 #if NANOCLR_USE_HOST_OS_SOCKETS
     Network_Uninitialize();
@@ -121,6 +140,10 @@ void nanoCLR_SetDebugPrintCallback(DebugPrintCallback debugPrintCallback)
 
 // ── Wire protocol ───────────────────────────────────────────────────────────
 
+// With the debugger built in, the transport is the socket in WireProtocol_HAL_Interface.cpp, dispatched on the CLR
+// thread. These would run the handlers on the caller's thread, unlocked against the interpreter, so they are left
+// out of that build.
+#if !defined(NANOCLR_POSIX_DEBUGGER)
 void nanoCLR_SetWireProtocolReceiveCallback(WireReceiveCallback receiveCallback)
 {
     g_WireProtocolReceiveCallback = receiveCallback;
@@ -149,6 +172,7 @@ void nanoCLR_WireProtocolClose()
 {
     g_wireProtocolStopProcess = true;
 }
+#endif
 
 // ── Version ─────────────────────────────────────────────────────────────────
 

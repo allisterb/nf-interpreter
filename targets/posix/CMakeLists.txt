@@ -59,6 +59,7 @@ option(NANO_POSIX_DEADLINE_QUANTUM "End a thread's quantum at the next timer or 
 option(NANO_POSIX_ALLOC_FIT_HINTS "Keep per-cluster first-fit hints so allocation skips free blocks and clusters that are too small." ON)
 option(NANO_POSIX_QNX_TIMER "On QNX, use kernel timers and pulses for the quantum, completion timer and idle wait." ON)
 option(NANO_POSIX_QNX_IPC "On QNX, build QNX message passing, I2C and GPIO, and the QClr.Qnx native assembly (channels, pulses, Send, I2cDevice, GpioPin)." ON)
+option(NANO_POSIX_ENABLE_DEBUGGER "Build the debugger and its wire protocol over a Unix-domain or TCP socket (--debug-listen)." OFF)
 
 # Note: the standard embedded-target layout (nanoBooter/ + nanoCLR/ + common/) applies to
 # board targets (ChibiOS, ThreadX, ESP32, etc.).  Host/virtual targets (targets/win32,

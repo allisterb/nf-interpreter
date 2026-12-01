@@ -287,6 +287,73 @@ IPv4 addresses exposed by the managed snapshot.
 - The define is `NANOCLR_QNX_IPC`; `OFF` leaves no QClr.Qnx code in the binary. Test: QCLR
   `tools/nf_qnx_ipc_test.py`.
 
+`NANO_POSIX_ENABLE_DEBUGGER`
+- Default: `OFF`
+- The debugger (`Debugger.cpp`, `Messaging.cpp`, the wire protocol) with source-level debugging
+  (`NANOCLR_ENABLE_SOURCELEVELDEBUGGING`), over a socket that the runner opens (QCLR task 0010). The profiler stays
+  out. The define is `NANOCLR_POSIX_DEBUGGER`; `OFF` builds preprocess exactly as before.
+- **Runner flags.** Nothing listens without `--debug-listen`.
+  - `--debug-listen unix:/path` is a Unix-domain socket, created mode 0600. Its directory must belong to the user
+    and be writable by nobody else. Reach it with `ssh -L 127.0.0.1:PORT:/path`.
+  - `--debug-listen [addr:]port` is TCP on `127.0.0.1`, or on `addr`. A non-loopback `addr` needs
+    `--debug-allow-remote`, and prints a warning.
+  - `--wait-for-debugger` stops before the assemblies load, until a debugger resumes the program. A client that
+    connects and leaves before then doesn't start it.
+  - `--debug-after-exit` keeps serving the debugger after the program ends.
+- **Transport** (`WireProtocol_HAL_Interface.cpp`):
+  - **One client at a time.** A second one is closed at once.
+  - **Receiving.** A reader thread frames packets (marker; size at most `WP_PACKET_SIZE`) into a queue of 64
+    zero-padded copies. A malformed packet drops the client. There are no CRCs: posix has no Kconfig, so
+    `CONFIG_NF_WP_ENABLE_CRC32` is unset, as for the netcore virtual device, and Ping doesn't offer them.
+    The reader then sets `SYSTEM_EVENT_FLAG_DEBUGGER_ACTIVITY` (the debugger port is a `DEBUG_TRANSPORT` handle).
+  - **Dispatching.** The CLR thread dispatches every queued packet from `CLR_HW_Hardware::ProcessActivity`, so no
+    handler races the interpreter or the collector. It checks the queue on every call, not only on the flag: the
+    queue, the socket and the reader survive a ClrOnly reboot.
+  - **Sending.** Only the CLR thread sends, as whole frames, in order. A reply or event waits up to 2 s to be sent,
+    then the client is dropped. `Monitor_Message` text is dropped instead (and counted) once 256 KiB are waiting.
+  - **Output.** While a debugger is connected, `CLR_Debug::Emit` output also goes to it as `Monitor_Message`,
+    besides stdout.
+  - **Disconnecting** clears the breakpoints and the `Stopped`, `Enabled`, `SourceLevelDebugging`, `PauseTimers`
+    and `NoCompaction` conditions, so a stopped program runs on. The exception is `--wait-for-debugger` before the
+    program starts.
+  - The `nanoCLR_WireProtocol*` exports and the transmit/receive callback setters are left out of this build. They
+    would run the handlers on the caller's thread.
+- **Refused.**
+  - These commands get a NACK and a `debugger: refused command 0x...` line on stderr: `Monitor_Execute`,
+    `Monitor_QueryConfiguration`, `Monitor_ConfigurationOperation`, `Monitor_StorageOperation`,
+    `Debugging_UpgradeToSsl`, `Debugging_Execution_Allocate` (its reply would truncate a 64-bit pointer),
+    `Debugging_Stack_SetIP` (it takes an IL offset and an eval-stack depth unchecked) and
+    `Messaging_Query`/`Send`/`Reply`.
+  - The Monitor memory commands reach block storage only. A RAM address answers `PermissionDenied`, because a 32-bit
+    wire address is not a pointer here. `Monitor_WriteMemory` checks its length against the packet.
+  - `Debugging_Execution_BasePtr` answers 0.
+  - A plain `Monitor_Reboot` ends the process. A reboot or exit requested before `Main` starts means `Main` never
+    runs.
+- **Device identity.** On QNX the target is `QCLR-QNX`, the platform `QNX-x86_64` or `QNX-aarch64`, and TargetInfo
+  adds `uname`. Managed code sees the same names (`SystemInfo`), so they differ between ON and OFF builds.
+- **Unix socket.** The directory must belong to the user and be writable by it only. Every directory and symbolic
+  link on the way to it, as given and as resolved, must belong to root or the user, and only sticky directories may
+  be writable by others: so `/tmp -> /data/var/tmp` (root's) is fine. The socket is bound at the resolved path. A
+  socket left there by an earlier run of the same user is replaced; a live one is not. The socket's mode is checked
+  after `bind`.
+- **Cost while idle.** Source-level debugging adds checks to the interpreter loop. On the QEMU guest (probe40,
+  3 repetitions) an idle ON build ran 5.6% fewer operations stop-the-world (pauses unchanged) and 8.9% fewer
+  incremental with allocation pacing, with more aborted cycles (24–36 against 4–9 per run). Measure the GC with
+  the option OFF.
+- **Security model.** There is no authentication. Whoever connects can deploy code, create threads and evaluate
+  functions, so they run arbitrary managed code with the process's rights: as root on QNX, including message
+  passing, I2C and GPIO. Access to the endpoint is the whole boundary. Use the Unix socket, or loopback plus an SSH
+  tunnel with pinned host keys.
+- **Not yet.**
+  - There is no deployment region (step 3): `Monitor_FlashSectorMap` is empty, and the memory map is zero-length.
+  - Handles that come from the debugger are not yet checked as live object starts (step 2).
+  - String values longer than the 128 bytes a value carries can't be read: the host fetches the rest with
+    `Monitor_ReadMemory`, whose RAM path is refused (step 2).
+  - `Debugging_Stack_SetIP` (Set Next Statement) is refused until its offset and depth are bounds-checked (step 2).
+  - Debugger-suspended threads stay suspended after a disconnect.
+  - A client that half-closes its connection is disconnected; requests it sent before are dropped.
+- Test: QCLR `tools/nf_debug_test.py`.
+
 `NANO_POSIX_GC_HOST_MARK_STACK`
 - Default: `ON`
 - When marking outgrows its 128-entry stack, take further stack chunks of 16384 entries (about
@@ -1057,4 +1124,5 @@ Not included (require a network stack or platform filesystem not present on the 
 - macOS and Linux networking is IPv4-only; TLS clients and HTTPS servers are supported with the limitations above.
 - No managed filesystem (`System.IO.FileSystem`) — PAL filesystem calls are no-ops.
 - `System.Device.Gpio/I2c/Spi` and `System.IO.Ports` native methods throw `NotImplementedException`.
-- Wire Protocol transport is not connected (debugger attach not supported).
+- Wire Protocol transport is connected only with `NANO_POSIX_ENABLE_DEBUGGER` (see above), and there is no
+  deployment over it yet.

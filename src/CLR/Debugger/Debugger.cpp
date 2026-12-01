@@ -993,6 +993,14 @@ void CLR_DBG_Debugger::AccessMemory(
         //--// RAM write
         ByteAddress sectAddr = location;
 
+#if defined(PLATFORM_POSIX_HOST)
+        // a 32-bit wire address is not a pointer in a 64-bit process, and the process's memory is not the
+        // debugger's to read or write: only block storage (the deployment region) is accessible
+        (void)sectAddr;
+        *errorCode = AccessMemoryErrorCode_PermissionDenied;
+        return;
+#endif
+
 #if defined(VIRTUAL_DEVICE)
 
         proceed = false;
@@ -1119,6 +1127,13 @@ bool CLR_DBG_Debugger::Monitor_WriteMemory(WP_Message *msg)
     CLR_DBG_Commands_Monitor_WriteMemory *cmd = (CLR_DBG_Commands_Monitor_WriteMemory *)msg->m_payload;
     CLR_DBG_Commands_Monitor_WriteMemory_Reply cmdReply;
     uint32_t errorCode;
+
+    // the data must be in the packet: otherwise the write reads past the reception buffer
+    if (msg->m_header.m_size < offsetof(CLR_DBG_Commands_Monitor_WriteMemory, data) ||
+        cmd->length > msg->m_header.m_size - offsetof(CLR_DBG_Commands_Monitor_WriteMemory, data))
+    {
+        return false;
+    }
 
     // command reply is to be loaded with the error code and sent back to the caller
     g_CLR_DBG_Debugger->AccessMemory(cmd->address, cmd->length, cmd->data, AccessMemory_Write, &errorCode);
@@ -1446,7 +1461,12 @@ bool CLR_DBG_Debugger::Debugging_Execution_BasePtr(WP_Message *msg)
 
     CLR_DBG_Commands::Debugging_Execution_BasePtr::Reply cmdReply;
 
+#if defined(PLATFORM_POSIX_HOST)
+    // a truncated 64-bit address is no use to the debugger, and would only reveal the process layout
+    cmdReply.m_EE = 0;
+#else
     cmdReply.m_EE = (CLR_UINT32)(size_t)&g_CLR_RT_ExecutionEngine;
+#endif
 
     WP_ReplyToCommand(msg, true, false, &cmdReply, sizeof(CLR_DBG_Commands::Debugging_Execution_BasePtr::Reply));
 
@@ -1487,10 +1507,10 @@ bool CLR_DBG_Debugger::Debugging_Execution_ChangeConditions(WP_Message *msg)
         // update conditions
         g_CLR_RT_ExecutionEngine.m_iDebugger_Conditions = newConditions;
 
-#ifdef VIRTTUAL_DEVICE
+#if defined(VIRTUAL_DEVICE) || defined(PLATFORM_POSIX_HOST)
         // fire event with update on debugger activity
         ::Events_Set(SYSTEM_EVENT_FLAG_DEBUGGER_ACTIVITY);
-#endif // VIRTTUAL_DEVICE
+#endif
     }
 
     return true;

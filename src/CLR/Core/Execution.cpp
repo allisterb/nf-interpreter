@@ -686,6 +686,14 @@ HRESULT CLR_RT_ExecutionEngine::Execute(wchar_t *entryPointArgs, int maxContextS
     // To debug static constructors, the thread should be created after the entrypoint thread.
     NANOCLR_CHECK_HRESULT(WaitForDebugger());
 
+#if defined(NANOCLR_POSIX_DEBUGGER)
+    // a reboot or exit the debugger asked for while the program waited for it ends the run before the program starts
+    if (CLR_EE_DBG_IS(RebootPending) || CLR_EE_DBG_IS(ExitPending))
+    {
+        NANOCLR_SET_AND_LEAVE(S_FALSE);
+    }
+#endif
+
     // m_cctorThread is nullptr before call and inialized by the SpawnStaticConstructor
     // This will execute both non-generic and generic type static constructors
     SpawnStaticConstructor(m_cctorThread);

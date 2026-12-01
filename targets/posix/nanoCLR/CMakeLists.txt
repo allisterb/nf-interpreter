@@ -395,6 +395,32 @@ if(NANO_POSIX_GC_NOGC_REGION)
     target_compile_definitions(nanoFramework.nanoCLR PRIVATE NANOCLR_GC_NOGC_REGION)
 endif()
 
+# The debugger, its messaging and the wire protocol, over a socket the runner opens with --debug-listen
+# (WireProtocol_HAL_Interface.cpp). The stubs stay in: their weak symbols yield to these, and
+# Debugger_stub.cpp holds the only NFReleaseInfo::Init. The profiler (NANOCLR_PROFILE_NEW) stays out: it
+# disables the bitmap sweep.
+if(NANO_POSIX_ENABLE_DEBUGGER)
+    target_sources(nanoFramework.nanoCLR PRIVATE
+        WireProtocol_HAL_Interface.cpp
+        ${REPO_ROOT}/src/CLR/Debugger/Debugger.cpp
+        ${REPO_ROOT}/src/CLR/Debugger/Debugger_full.cpp
+        ${REPO_ROOT}/src/CLR/Messaging/Messaging.cpp
+        ${REPO_ROOT}/src/CLR/WireProtocol/WireProtocol_App_Interface.c
+        ${REPO_ROOT}/src/CLR/WireProtocol/WireProtocol_Message.c
+    )
+    # as C++: the posix HAL time functions they call are C++ (targetHAL_Time.h)
+    set_source_files_properties(
+        ${REPO_ROOT}/src/CLR/WireProtocol/WireProtocol_App_Interface.c
+        ${REPO_ROOT}/src/CLR/WireProtocol/WireProtocol_Message.c
+        PROPERTIES LANGUAGE CXX)
+    target_include_directories(nanoFramework.nanoCLR PRIVATE ${REPO_ROOT}/src/CLR/WireProtocol)
+    target_compile_definitions(nanoFramework.nanoCLR PRIVATE NANOCLR_POSIX_DEBUGGER NANOCLR_ENABLE_SOURCELEVELDEBUGGING)
+    if(CMAKE_SYSTEM_NAME STREQUAL "QNX")
+        # QNX keeps the BSD socket API in libsocket
+        target_link_libraries(nanoFramework.nanoCLR PRIVATE socket)
+    endif()
+endif()
+
 # Hide all symbols by default; only NANOCLRNATIVE_API-marked symbols are exported.
 target_compile_options(nanoFramework.nanoCLR PRIVATE -fvisibility=hidden)
 
@@ -423,6 +449,10 @@ target_link_libraries(nanoFramework.nanoCLR.test PRIVATE nanoFramework.nanoCLR)
 if(NANO_POSIX_GC_INCREMENTAL)
     # --gc-profile is rejected without the incremental collector.
     target_compile_definitions(nanoFramework.nanoCLR.test PRIVATE NANOCLR_GC_INCREMENTAL)
+endif()
+if(NANO_POSIX_ENABLE_DEBUGGER)
+    # --debug-listen, --wait-for-debugger and --debug-after-exit are rejected without the debugger.
+    target_compile_definitions(nanoFramework.nanoCLR.test PRIVATE NANOCLR_POSIX_DEBUGGER)
 endif()
 target_include_directories(
     nanoFramework.nanoCLR.test
