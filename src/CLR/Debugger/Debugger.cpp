@@ -9,6 +9,7 @@
 #include <WireProtocol.h>
 #include <WireProtocol_Message.h>
 #include <WireProtocol_MonitorCommands.h>
+#include <WireProtocol_Transport.h>
 #include "Debugger.h"
 #include <corlib_native.h>
 #include <target_common.h>
@@ -627,6 +628,57 @@ HRESULT CLR_DBG_Debugger::CreateListOfCalls(
 // developer note:
 // all Monitor_nnnnnnn, Debugger_nnnnn and Profiller_nnnn handlers have to execute the respective reply
 // if the handler fails to execute, it will return false and then the caller will reply with a failed reply
+
+bool CLR_DBG_Debugger::Monitor_Authenticate(WP_Message *msg)
+{
+    NATIVE_PROFILE_CLR_DEBUGGER();
+
+    // only requests are handled
+    if ((msg->m_header.m_flags & WP_Flags_c_Reply) != 0)
+    {
+        return true;
+    }
+
+    uint32_t result = WP_AuthResult_Ok;
+
+    // a session that doesn't require authentication (serial, or no token set) is always authenticated
+    if (WP_Auth_IsRequired())
+    {
+        uint32_t length = 0;
+        const uint8_t *token = msg->m_payload;
+
+        if (token != nullptr && msg->m_header.m_size >= sizeof(length))
+        {
+            memcpy(&length, token, sizeof(length));
+            token += sizeof(length);
+
+            if (length > msg->m_header.m_size - sizeof(length))
+            {
+                // malformed request, count it as a failure
+                length = WP_AUTH_TOKEN_MAX_LENGTH + 1;
+                token = nullptr;
+            }
+        }
+        else
+        {
+            length = WP_AUTH_TOKEN_MAX_LENGTH + 1;
+            token = nullptr;
+        }
+
+        result = WP_Auth_Verify(token, length);
+    }
+
+    // always acknowledged, the outcome is the result in the payload
+    WP_ReplyToCommand(msg, true, false, &result, sizeof(result));
+
+    if (result == WP_AuthResult_Dropped)
+    {
+        // too many failures
+        WP_Transport_DropClient();
+    }
+
+    return true;
+}
 
 bool CLR_DBG_Debugger::Monitor_Ping(WP_Message *msg)
 {
@@ -1614,6 +1666,15 @@ bool CLR_DBG_Debugger::Monitor_ConfigurationOperation(WP_Message *message)
     cmdReply.Id = id;
     cmdReply.Count = count;
 
+#if CONFIG_NF_WP_CHANNEL_NETWORK
+    if (cmd->Configuration == DeviceConfigurationOption_WPAuthToken &&
+        cmdReply.ErrorCode == ConfigurationOperationError_Success)
+    {
+        // the authentication token changed, it applies from now on
+        WP_Network_ReloadAuthToken();
+    }
+#endif
+
     WP_ReplyToCommand(message, true, false, &cmdReply, sizeof(cmdReply));
 
     return true;
@@ -2165,6 +2226,13 @@ static bool FillValues(
             if (ptr->IsAGenericInstance())
             {
                 dst->m_ts = ptr->ObjectGenericType();
+
+                // The debugger only knows TypeSpec rows.
+                if (dst->m_ts.IsRuntime())
+                {
+                    CLR_RT_GenericInstance *instance = CLR_RT_TypeSystem::GetGenericInstance(dst->m_ts);
+                    dst->m_ts.data = instance != nullptr ? instance->m_origin.data : 0;
+                }
             }
             break;
 
@@ -2688,10 +2756,11 @@ bool CLR_DBG_Debugger::Debugging_Thread_Get(WP_Message *msg)
 
             pRes[Library_corlib_native_System_Threading_Thread::FIELD___priority].NumericByRef().s4 = pri;
 
-            if (SUCCEEDED(CLR_RT_ObjectToEvent_Source::CreateInstance(
-                    th,
-                    *pRes,
-                    pRes[Library_corlib_native_System_Threading_Thread::FIELD___thread])))
+            if (SUCCEEDED(
+                    CLR_RT_ObjectToEvent_Source::CreateInstance(
+                        th,
+                        *pRes,
+                        pRes[Library_corlib_native_System_Threading_Thread::FIELD___thread])))
             {
 #if defined(NANOCLR_APPDOMAINS)
                 CLR_RT_ObjectToEvent_Source::CreateInstance(
@@ -3130,18 +3199,10 @@ bool CLR_DBG_Debugger::Debugging_Value_GetStack(WP_Message *msg)
             }
             else if (res.DataType == DATATYPE_MVAR)
             {
-                // Generic parameter in a generic method definition
-                CLR_RT_Assembly *assembly = md.assembly;
-
-                CLR_RT_GenericParam_Index gpIndex;
-                assembly->FindGenericParamAtMethodDef(md, res.GenericParamPosition, gpIndex);
-
-                CLR_RT_GenericParam_CrossReference gp = assembly->crossReferenceGenericParam[gpIndex.GenericParam()];
-
-                targetClass = gp.classTypeDef;
-                targetDataType = gp.dataType;
-
-                // isGenericInstance = true;
+                // Generic parameter in a generic method definition:
+                // the argument is not known here, show the value as it is on the stack
+                targetClass.Clear();
+                targetDataType = blk->DataType();
             }
             else
             {
@@ -3342,7 +3403,7 @@ bool CLR_DBG_Debugger::Debugging_Value_GetArray(WP_Message *msg)
         {
             blk = (CLR_RT_HeapBlock *)array->GetElement(cmd->m_index);
         }
-        else if (array->m_StoragePointer != 0)
+        else if (array->IsStoragePointer())
         {
             // TODO need to handle this case properly
             ASSERT(FALSE);

@@ -111,6 +111,19 @@ bool CLR_RT_HeapBlock::InitObject()
         if (!ptr)
             return false;
 
+        // a reference to the value itself, boxed or not: reset its fields in place
+        if (dt == DATATYPE_BYREF && ptr->DataType() == DATATYPE_VALUETYPE && ptr->IsBoxed())
+        {
+            CLR_UINT32 num = ptr->DataSize();
+
+            while (--num)
+            {
+                (++ptr)->InitObject();
+            }
+
+            return false;
+        }
+
         if (ptr->InitObject() == false)
             return false;
 
@@ -1062,6 +1075,21 @@ HRESULT CLR_RT_Thread::Execute_DelegateInvoke(CLR_RT_StackFrame &stackArg)
         inst.InitializeFromIndex(dlg->DelegateFtn());
         bool fStaticMethod = (inst.target->flags & CLR_RECORD_METHODDEF::MD_Static) != 0;
 
+        CLR_RT_TypeSpec_Index delegateTypeSpec;
+
+        delegateTypeSpec.Clear();
+
+        if (dlg->m_genericTypeSpec.data != 0)
+        {
+            delegateTypeSpec = dlg->m_genericTypeSpec;
+            inst.genericType = &delegateTypeSpec;
+        }
+
+        if (dlg->m_genericMethodSpec.data != 0)
+        {
+            inst.methodSpec = dlg->m_genericMethodSpec;
+        }
+
         NANOCLR_CHECK_HRESULT(stack->MakeCall(
             inst,
             fStaticMethod ? nullptr : &dlg->m_object,
@@ -1087,6 +1115,132 @@ static bool IsOtherInstantiation(const CLR_RT_TypeSpec_Index *calleeTs, const CL
            calleeInst.genericTypeDef.data == callerInst.genericTypeDef.data;
 }
 
+static HRESULT TryGetReceiverTypeSpec(
+    const CLR_RT_HeapBlock *obj,
+    const CLR_RT_TypeDef_Index *requiredDef,
+    CLR_RT_TypeSpec_Index &receiverTypeSpec)
+{
+    for (int hop = 0;
+         obj != nullptr && hop < 2 && (obj->DataType() == DATATYPE_OBJECT || obj->DataType() == DATATYPE_BYREF);
+         hop++)
+    {
+        obj = obj->Dereference();
+    }
+
+    if (obj == nullptr || (obj->DataType() != DATATYPE_CLASS && obj->DataType() != DATATYPE_VALUETYPE))
+    {
+        return S_FALSE;
+    }
+
+    const CLR_RT_TypeDef_Index &def = requiredDef != nullptr ? *requiredDef : obj->ObjectCls();
+    CLR_RT_TypeSpec_Index current{};
+    CLR_RT_TypeDef_Instance level{};
+
+    current.Clear();
+
+    if (obj->IsAGenericInstance())
+    {
+        current = obj->ObjectGenericType();
+    }
+
+    if (!NANOCLR_INDEX_IS_VALID(def) || !level.InitializeFromIndex(obj->ObjectCls()))
+    {
+        return S_FALSE;
+    }
+
+    for (int depth = 0; depth < 32; depth++)
+    {
+        if (NANOCLR_INDEX_IS_VALID(current))
+        {
+            CLR_RT_TypeSpec_Instance ts{};
+
+            if (!ts.InitializeFromIndex(current))
+            {
+                return S_FALSE;
+            }
+
+            if (ts.genericTypeDef.data == def.data)
+            {
+                receiverTypeSpec = current;
+                return S_OK;
+            }
+
+            if (!level.InitializeFromIndex(ts.genericTypeDef))
+            {
+                return S_FALSE;
+            }
+        }
+
+        if (requiredDef == nullptr)
+        {
+            return S_FALSE;
+        }
+
+        CLR_RT_TypeSpec_Index base;
+        HRESULT hr =
+            CLR_RT_TypeSystem::GetTypeBase(level, NANOCLR_INDEX_IS_VALID(current) ? &current : nullptr, false, base);
+
+        if (hr == S_FALSE && level.SwitchToParent())
+        {
+            current.Clear();
+            continue;
+        }
+
+        if (hr != S_OK)
+        {
+            return FAILED(hr) ? hr : S_FALSE;
+        }
+
+        current = base;
+    }
+
+    if (NANOCLR_INDEX_IS_VALID(current))
+    {
+        CLR_RT_TypeSpec_Instance ts{};
+
+        if (ts.InitializeFromIndex(current) && ts.genericTypeDef.data == def.data)
+        {
+            receiverTypeSpec = current;
+            return S_OK;
+        }
+    }
+
+    return CLR_E_NOT_SUPPORTED;
+}
+
+static void StoreDelegateGenericContext(
+    CLR_RT_HeapBlock &reference,
+    const CLR_RT_MethodDef_Instance &method,
+    const CLR_RT_MethodDef_Instance &caller,
+    bool withOwner)
+{
+    CLR_RT_HeapBlock_Delegate *dlg = reference.DereferenceDelegate();
+
+    if (dlg == nullptr)
+    {
+        return;
+    }
+
+    if (NANOCLR_INDEX_IS_VALID(method.methodSpec))
+    {
+        CLR_RT_MethodSpec_Index closedSpec = method.methodSpec;
+
+        CLR_RT_TypeSystem::CloseMethodSpec(caller, closedSpec, true);
+
+        dlg->m_genericMethodSpec = closedSpec;
+    }
+
+    if (withOwner && method.genericType != nullptr && NANOCLR_INDEX_IS_VALID(*method.genericType))
+    {
+        CLR_RT_TypeSpec_Instance owner{};
+
+        if (owner.InitializeFromIndex(*method.genericType) && owner.IsClosedGenericType())
+        {
+            dlg->m_genericTypeSpec = *method.genericType;
+        }
+    }
+}
+
 // See CLAUDE.md "Generic .cctor lifecycle" for the call contract.
 static HRESULT EnsureGenericCctorCompleted(
     CLR_RT_TypeSpec_Instance &tsInst,
@@ -1094,38 +1248,31 @@ static HRESULT EnsureGenericCctorCompleted(
     CLR_RT_Thread *th)
 {
     // Accept closed instantiations and open ones that resolve to a closed form
-    // via the caller's generic context (VAR/MVAR) — the hash guard below rejects
-    // anything still open after resolution. Non-generic TypeSpecs are ignored.
+    // via the caller's generic context (VAR/MVAR). One still open after resolution
+    // has no instantiation, so there is nothing to run. Non-generic TypeSpecs are ignored.
     if (!NANOCLR_INDEX_IS_VALID(tsInst.genericTypeDef))
     {
         return S_OK;
     }
 
-    bool tsIsClosed = tsInst.IsClosedGenericType();
-
-    CLR_UINT32 hash =
-        g_CLR_RT_TypeSystem.ComputeHashForClosedGenericType(tsInst, &stack->m_genericTypeSpecStorage, &stack->m_call);
-
-    if (hash == 0xFFFFFFFF)
-    {
-        return S_OK;
-    }
-
-    bool created = false;
-    CLR_RT_GenericCctorExecutionRecord *record = g_CLR_RT_TypeSystem.FindOrCreateGenericCctorRecord(hash, &created);
+    CLR_RT_GenericInstance *record = CLR_RT_TypeSystem::FindOrCreateGenericInstance(
+        tsInst,
+        &stack->m_genericTypeSpecStorage,
+        &stack->m_call,
+        nullptr,
+        !NANOCLR_INDEX_IS_VALID(stack->m_call.methodSpec) ? &stack->m_call.arrayElementType : nullptr);
 
     if (record == nullptr)
     {
         return S_OK;
     }
 
-    if (record->m_flags & CLR_RT_GenericCctorExecutionRecord::c_Executed)
+    if (record->m_flags & CLR_RT_GenericInstance::c_Executed)
     {
         return S_OK;
     }
 
-    if ((record->m_flags & CLR_RT_GenericCctorExecutionRecord::c_Scheduled) &&
-        !(record->m_flags & CLR_RT_GenericCctorExecutionRecord::c_Executed))
+    if (record->m_flags & CLR_RT_GenericInstance::c_Scheduled)
     {
         CLR_RT_StackFrame *frame = th->CurrentFrame();
 
@@ -1154,7 +1301,7 @@ static HRESULT EnsureGenericCctorCompleted(
 
     if (!ownerAsm->HasStaticConstructor(typeDef))
     {
-        record->m_flags |= CLR_RT_GenericCctorExecutionRecord::c_Executed;
+        record->m_flags |= CLR_RT_GenericInstance::c_Executed;
         return S_OK;
     }
 
@@ -1177,22 +1324,31 @@ static HRESULT EnsureGenericCctorCompleted(
 
     if (!foundCctor)
     {
-        record->m_flags |= CLR_RT_GenericCctorExecutionRecord::c_Executed;
+        record->m_flags |= CLR_RT_GenericInstance::c_Executed;
         return S_OK;
     }
 
-    record->m_flags |= CLR_RT_GenericCctorExecutionRecord::c_Scheduled | CLR_RT_GenericCctorExecutionRecord::c_Executed;
+    record->m_flags |= CLR_RT_GenericInstance::c_Scheduled | CLR_RT_GenericInstance::c_Executed;
 
     CLR_RT_MethodDef_Instance cctorInst{};
     if (!cctorInst.InitializeFromIndex(cctorIndex))
     {
-        record->m_flags &=
-            ~(CLR_RT_GenericCctorExecutionRecord::c_Scheduled | CLR_RT_GenericCctorExecutionRecord::c_Executed);
+        record->m_flags &= ~(CLR_RT_GenericInstance::c_Scheduled | CLR_RT_GenericInstance::c_Executed);
         return CLR_E_WRONG_TYPE;
     }
 
+    // The instantiation is the .cctor's whole context. See CLAUDE.md "Generic .cctor lifecycle".
     CLR_RT_TypeSpec_Index tsIndex;
-    tsIndex.data = tsInst.data;
+    tsIndex.data = record->m_self.data;
+
+    // The .cctor must write to the storage of the instantiation that triggered it.
+    HRESULT hrAlloc = CLR_RT_TypeSystem::AllocateGenericInstanceStatics(*record);
+
+    if (FAILED(hrAlloc))
+    {
+        record->m_flags &= ~(CLR_RT_GenericInstance::c_Scheduled | CLR_RT_GenericInstance::c_Executed);
+        return hrAlloc;
+    }
 
     cctorInst.m_typeSpecStorage = tsIndex;
     cctorInst.genericType = &cctorInst.m_typeSpecStorage;
@@ -1201,8 +1357,7 @@ static HRESULT EnsureGenericCctorCompleted(
 
     if (FAILED(hr))
     {
-        record->m_flags &=
-            ~(CLR_RT_GenericCctorExecutionRecord::c_Scheduled | CLR_RT_GenericCctorExecutionRecord::c_Executed);
+        record->m_flags &= ~(CLR_RT_GenericInstance::c_Scheduled | CLR_RT_GenericInstance::c_Executed);
         return hr;
     }
 
@@ -1210,16 +1365,25 @@ static HRESULT EnsureGenericCctorCompleted(
     cctorFrame->m_genericTypeSpecStorage = tsIndex;
     cctorFrame->m_call.genericType = &cctorFrame->m_genericTypeSpecStorage;
 
-    // Open declaring TypeSpec (reached via VAR/MVAR, e.g.
-    // SZGenericArrayEnumerator<!!0>::Empty inside List<int>::GetEnumerator):
-    // propagate the caller's method generic context so the cctor body's VARs
-    // resolve two-level to the same closed form the field access resolved to.
-    if (!tsIsClosed)
+    return CLR_E_PROCESS_EXCEPTION;
+}
+
+HRESULT CLR_RT_ExecutionEngine::EnsureGenericStaticConstructorCompleted(
+    const CLR_RT_TypeSpec_Index &typeSpec,
+    CLR_RT_Thread *thread)
+{
+    NATIVE_PROFILE_CLR_CORE();
+
+    CLR_RT_TypeSpec_Instance tsInst{};
+
+    if (!tsInst.InitializeFromIndex(typeSpec))
     {
-        cctorFrame->m_call.methodSpec = stack->m_call.methodSpec;
+        return CLR_E_WRONG_TYPE;
     }
 
-    return CLR_E_PROCESS_EXCEPTION;
+    HRESULT hr = EnsureGenericCctorCompleted(tsInst, thread->CurrentFrame(), thread);
+
+    return hr == CLR_E_PROCESS_EXCEPTION ? CLR_E_RESTART_EXECUTION : hr;
 }
 
 static HRESULT EnsureOrdinaryCctorCompleted(
@@ -2434,29 +2598,37 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                     }
 
                     CLR_RT_MethodDef_Instance calleeInst{};
+                    CLR_RT_TypeSpec_Index delegateTypeSpec;
+
+                    delegateTypeSpec.Clear();
+
                     // Set arrayElementType before ResolveToken so generic type resolution can use it
                     calleeInst.arrayElementType = propagatedArrayElementType;
 
-                    // For interface method calls on generic instances, try to extract the closed generic TypeSpec
-                    // from the caller's assembly by matching the object's TypeDef
+                    // Interface call on a generic instance: use the object's own TypeSpec.
+                    // See CLAUDE.md "Generic context propagation".
                     const CLR_RT_TypeSpec_Index *effectiveCallerGeneric = stack->m_call.genericType;
+                    CLR_RT_TypeSpec_Index objTypeSpec{};
 
-                    // TypeSpec search is expensive — gate it on CALLVIRT + no existing
-                    // generic context + MethodRef token. See CLAUDE.md "Generic context
-                    // propagation".
-                    if (op == CEE_CALLVIRT && stack->m_call.genericType == nullptr &&
-                        CLR_TypeFromTk(arg) == TBL_MethodRef)
+                    if (op == CEE_CALLVIRT && stack->m_call.genericType == nullptr)
                     {
-                        const CLR_RECORD_METHODREF *mr = assm->GetMethodRef(CLR_DataFromTk(arg));
+                        bool fromTypeRef = false;
 
-                        // 4. The method owner is a TypeRef (interface method)
-                        // 5. Not a static method (interfaces don't have static methods, but safety check)
-                        if (mr && mr->Owner() == TBL_TypeRef)
+                        if (CLR_TypeFromTk(arg) == TBL_MethodRef)
+                        {
+                            const CLR_RECORD_METHODREF *mr = assm->GetMethodRef(CLR_DataFromTk(arg));
+
+                            fromTypeRef = mr && mr->Owner() == TBL_TypeRef;
+                        }
+
+                        if (fromTypeRef || CLR_TypeFromTk(arg) == TBL_MethodDef)
                         {
                             // Temporarily resolve to get argument count and check if instance method
                             CLR_RT_MethodDef_Instance tempInst{};
                             if (tempInst.ResolveToken(arg, assm, nullptr) &&
-                                (tempInst.target->flags & CLR_RECORD_METHODDEF::MD_Static) == 0)
+                                (tempInst.target->flags & CLR_RECORD_METHODDEF::MD_Static) == 0 &&
+                                (fromTypeRef || (tempInst.target->flags & (CLR_RECORD_METHODDEF::MD_Abstract |
+                                                                           CLR_RECORD_METHODDEF::MD_Virtual)) != 0))
                             {
                                 CLR_RT_HeapBlock *pThisTemp = &evalPos[1 - tempInst.target->argumentsCount];
 
@@ -2465,35 +2637,9 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                                 {
                                     CLR_RT_HeapBlock *obj = pThisTemp->Dereference();
 
-                                    // 7. Object is a class instance (generic or not)
-                                    if (obj && obj->DataType() == DATATYPE_CLASS)
+                                    if (TryGetReceiverTypeSpec(obj, nullptr, objTypeSpec) == S_OK)
                                     {
-                                        CLR_RT_TypeDef_Index objCls = obj->ObjectCls();
-
-                                        // 8. Object has a valid TypeDef
-                                        if (NANOCLR_INDEX_IS_VALID(objCls))
-                                        {
-                                            // NOW search for a TypeSpec that matches this object's TypeDef
-                                            // This is only needed for closed generic instances like List<int>
-                                            for (int i = 0; i < assm->tablesSize[TBL_TypeSpec]; i++)
-                                            {
-                                                const CLR_RT_TypeSpec_Index *tsIdx =
-                                                    &assm->crossReferenceTypeSpec[i].genericType;
-                                                if (NANOCLR_INDEX_IS_VALID(*tsIdx))
-                                                {
-                                                    CLR_RT_TypeSpec_Instance tsInst{};
-                                                    if (tsInst.InitializeFromIndex(*tsIdx) &&
-                                                        NANOCLR_INDEX_IS_VALID(tsInst.genericTypeDef) &&
-                                                        tsInst.genericTypeDef.data == objCls.data)
-                                                    {
-                                                        // Found a TypeSpec in the caller's assembly that matches the
-                                                        // object's class
-                                                        effectiveCallerGeneric = tsIdx;
-                                                        break;
-                                                    }
-                                                }
-                                            }
-                                        }
+                                        effectiveCallerGeneric = &objTypeSpec;
                                     }
                                 }
                             }
@@ -2519,6 +2665,12 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                         NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
                     }
 
+                    if (NANOCLR_INDEX_IS_VALID(calleeInst.methodSpec) &&
+                        (NANOCLR_INDEX_IS_VALID(stack->m_call.methodSpec) || stack->m_call.genericType != nullptr))
+                    {
+                        CLR_RT_TypeSystem::CloseMethodSpec(stack->m_call, calleeInst.methodSpec);
+                    }
+
                     CLR_RT_TypeDef_Index cls;
                     CLR_RT_HeapBlock *pThis;
 #if defined(NANOCLR_APPDOMAINS)
@@ -2541,6 +2693,17 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                             if (NANOCLR_INDEX_IS_VALID(propagatedArrayElementType))
                             {
                                 calleeInst.arrayElementType = propagatedArrayElementType;
+                            }
+
+                            if (dlg->m_genericTypeSpec.data != 0)
+                            {
+                                delegateTypeSpec = dlg->m_genericTypeSpec;
+                                calleeInst.genericType = &delegateTypeSpec;
+                            }
+
+                            if (dlg->m_genericMethodSpec.data != 0)
+                            {
+                                calleeInst.methodSpec = dlg->m_genericMethodSpec;
                             }
 
                             if ((calleeInst.target->flags & CLR_RECORD_METHODDEF::MD_Static) == 0)
@@ -2670,10 +2833,19 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                                         (calleeInst.target->flags &
                                          (CLR_RECORD_METHODDEF::MD_Abstract | CLR_RECORD_METHODDEF::MD_Virtual)))
                                     {
-                                        if (g_CLR_RT_EventCache.FindVirtualMethod(cls, calleeInst, calleeReal) == false)
+                                        if (g_CLR_RT_EventCache.FindVirtualMethod(
+                                                cls,
+                                                calleeInst,
+                                                calleeReal,
+                                                calleeInst.genericType,
+                                                &pThis[0]) == false)
                                         {
                                             NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
                                         }
+
+                                        CLR_RT_MethodSpec_Index savedMethodSpec = calleeInst.methodSpec;
+                                        CLR_RT_MethodSpec_Index helperMethodSpec{};
+                                        helperMethodSpec.Clear();
 
                                         // If this is an SZArrayHelper dispatch, populate arrayElementType from runtime
                                         // array
@@ -2695,10 +2867,26 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                                                     const CLR_RT_ReflectionDef_Index &reflex =
                                                         pArray->ReflectionDataConst();
 
-                                                    // For a 1D array, levels == 1 and data.type is the element TypeDef
-                                                    if (reflex.levels == 1 && reflex.kind == REFLECTION_TYPE)
+                                                    // T is the element: a TypeDef when that is all of it, otherwise a
+                                                    // runtime MethodSpec.
+                                                    if (reflex.kind == REFLECTION_TYPE && reflex.levels > 0)
                                                     {
-                                                        savedArrayElementType = reflex.data.type;
+                                                        if (reflex.levels == 1 && pArray->ElementTypeSpec() == nullptr)
+                                                        {
+                                                            savedArrayElementType = reflex.data.type;
+                                                        }
+                                                        else if (CLR_RT_TypeSystem::GetArrayElementMethodSpec(
+                                                                     *pArray,
+                                                                     helperMethodSpec))
+                                                        {
+                                                            savedMethodSpec = helperMethodSpec;
+                                                        }
+                                                        else
+                                                        {
+                                                            savedArrayElementType = reflex.levels == 1
+                                                                                        ? reflex.data.type
+                                                                                        : g_CLR_RT_WellKnownTypes.Array;
+                                                        }
                                                     }
                                                 }
                                             }
@@ -2731,28 +2919,23 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                                                     // Interface TypeSpec doesn't match the callee's declaring type.
                                                     // Attempt to recover the correct closed TypeSpec from 'this'.
                                                     bool recovered = false;
-                                                    CLR_RT_HeapBlock *thisHeap = pThis[0].Dereference();
-                                                    if (thisHeap != nullptr && thisHeap->IsAGenericInstance())
+                                                    CLR_RT_TypeSpec_Index receiverTs{};
+                                                    HRESULT recoverHr = TryGetReceiverTypeSpec(
+                                                        pThis[0].Dereference(),
+                                                        &declCheck,
+                                                        receiverTs);
+
+                                                    if (FAILED(recoverHr) && declCheck.target->genericParamCount > 0)
                                                     {
-                                                        const CLR_RT_TypeSpec_Index &objTS =
-                                                            thisHeap->ObjectGenericType();
-                                                        if (NANOCLR_INDEX_IS_VALID(objTS))
-                                                        {
-                                                            CLR_RT_TypeSpec_Instance tsObj{};
-                                                            if (tsObj.InitializeFromIndex(objTS) &&
-                                                                tsObj.genericTypeDef.data == declCheck.data)
-                                                            {
-                                                                // The object's TypeSpec matches the callee's declaring
-                                                                // type — reinitialize with the correct closed TypeSpec.
-                                                                if (calleeInst.InitializeFromIndex(
-                                                                        calleeReal,
-                                                                        objTS,
-                                                                        &stack->m_call))
-                                                                {
-                                                                    recovered = true;
-                                                                }
-                                                            }
-                                                        }
+                                                        NANOCLR_SET_AND_LEAVE(recoverHr);
+                                                    }
+
+                                                    if (recoverHr == S_OK)
+                                                    {
+                                                        recovered = calleeInst.InitializeFromIndex(
+                                                            calleeReal,
+                                                            receiverTs,
+                                                            &stack->m_call);
                                                     }
 
                                                     if (!recovered)
@@ -2769,10 +2952,43 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                                             {
                                                 NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
                                             }
+
+                                            CLR_RT_TypeDef_Instance declReal{};
+                                            CLR_RT_TypeSpec_Index receiverTs{};
+                                            HRESULT recoverHr = S_FALSE;
+                                            if (declReal.InitializeFromMethod(calleeInst) &&
+                                                declReal.target->genericParamCount > 0)
+                                            {
+                                                recoverHr = TryGetReceiverTypeSpec(
+                                                    pThis[0].Dereference(),
+                                                    &declReal,
+                                                    receiverTs);
+                                                NANOCLR_CHECK_HRESULT(recoverHr);
+                                            }
+
+                                            if (recoverHr == S_OK)
+                                            {
+                                                if (!calleeInst
+                                                         .InitializeFromIndex(calleeReal, receiverTs, &stack->m_call) &&
+                                                    !calleeInst.InitializeFromIndex(calleeReal))
+                                                {
+                                                    NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
+                                                }
+                                            }
+                                        }
+
+                                        if (NANOCLR_INDEX_IS_VALID(savedMethodSpec))
+                                        {
+                                            calleeInst.methodSpec = savedMethodSpec;
                                         }
 
                                         // Restore the array element type after reinitializing calleeInst
-                                        if (NANOCLR_INDEX_IS_VALID(savedArrayElementType))
+                                        if (NANOCLR_INDEX_IS_VALID(helperMethodSpec))
+                                        {
+                                            calleeInst.arrayElementType.Clear();
+                                            propagatedArrayElementType.Clear();
+                                        }
+                                        else if (NANOCLR_INDEX_IS_VALID(savedArrayElementType))
                                         {
                                             calleeInst.arrayElementType = savedArrayElementType;
                                         }
@@ -3212,147 +3428,6 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                         NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
                     }
 
-                    // Nested generic construction (Holder<T> builds Box<!0>). See CLAUDE.md §9.
-                    const CLR_RT_TypeSpec_Index *nestedGenericTag = nullptr;
-
-                    if (cls.target->genericParamCount > 0 && stack->m_call.genericType != nullptr &&
-                        NANOCLR_INDEX_IS_VALID(*stack->m_call.genericType) && calleeInst.genericType != nullptr &&
-                        NANOCLR_INDEX_IS_VALID(*calleeInst.genericType))
-                    {
-                        CLR_RT_TypeSpec_Instance callerTs{};
-                        CLR_RT_TypeSpec_Instance calleeOwnerTs{};
-
-                        if (callerTs.InitializeFromIndex(*stack->m_call.genericType) &&
-                            calleeOwnerTs.InitializeFromIndex(*calleeInst.genericType) &&
-                            NANOCLR_INDEX_IS_VALID(calleeOwnerTs.genericTypeDef) &&
-                            calleeOwnerTs.genericTypeDef.data == cls.data && callerTs.genericTypeDef.data != cls.data &&
-                            callerTs.IsClosedGenericType() && !calleeOwnerTs.IsClosedGenericType())
-                        {
-                            CLR_RT_SignatureParser ownerParser{};
-                            ownerParser.Initialize_TypeSpec(calleeOwnerTs);
-
-                            CLR_RT_SignatureParser::Element ownerElem{};
-                            if (SUCCEEDED(ownerParser.Advance(ownerElem)) &&
-                                ownerElem.DataType == DATATYPE_GENERICINST && SUCCEEDED(ownerParser.Advance(ownerElem)))
-                            {
-                                int argCount = ownerElem.GenParamCount;
-                                CLR_RT_TypeDef_Index resolvedArgs[8];
-                                bool allResolved = (argCount > 0 && argCount <= 8);
-
-                                for (int a = 0; a < argCount && allResolved; a++)
-                                {
-                                    int targetAvail = ownerParser.Available() - 1;
-
-                                    CLR_RT_SignatureParser::Element argElem{};
-                                    if (FAILED(ownerParser.Advance(argElem)))
-                                    {
-                                        allResolved = false;
-                                        break;
-                                    }
-
-                                    if (argElem.Levels > 0 || argElem.DataType == DATATYPE_GENERICINST)
-                                    {
-                                        allResolved = false;
-                                    }
-                                    else if (argElem.DataType == DATATYPE_VAR)
-                                    {
-                                        CLR_RT_SignatureParser::Element paramElem{};
-                                        if (callerTs.GetGenericParam(argElem.GenericParamPosition, paramElem) &&
-                                            NANOCLR_INDEX_IS_VALID(paramElem.Class))
-                                        {
-                                            resolvedArgs[a] = paramElem.Class;
-                                        }
-                                        else
-                                        {
-                                            allResolved = false;
-                                        }
-                                    }
-                                    else if (NANOCLR_INDEX_IS_VALID(argElem.Class))
-                                    {
-                                        resolvedArgs[a] = argElem.Class;
-                                    }
-                                    else
-                                    {
-                                        allResolved = false;
-                                    }
-
-                                    while (ownerParser.Available() > targetAvail)
-                                    {
-                                        CLR_RT_SignatureParser::Element drained{};
-                                        if (FAILED(ownerParser.Advance(drained)))
-                                        {
-                                            allResolved = false;
-                                            break;
-                                        }
-                                    }
-                                }
-
-                                if (allResolved)
-                                {
-                                    const CLR_RT_TypeSpec_Index *closedMatch = nullptr;
-
-                                    for (size_t ai = 0;
-                                         ai < g_CLR_RT_TypeSystem.m_assembliesMax && closedMatch == nullptr;
-                                         ai++)
-                                    {
-                                        CLR_RT_Assembly *pASSM = g_CLR_RT_TypeSystem.m_assemblies[ai];
-                                        if (pASSM == nullptr)
-                                        {
-                                            continue;
-                                        }
-
-                                        for (int tsIdx = 0; tsIdx < pASSM->tablesSize[TBL_TypeSpec]; tsIdx++)
-                                        {
-                                            const CLR_RT_TypeSpec_Index *candidateIdx =
-                                                &pASSM->crossReferenceTypeSpec[tsIdx].genericType;
-
-                                            if (!NANOCLR_INDEX_IS_VALID(*candidateIdx))
-                                            {
-                                                continue;
-                                            }
-
-                                            CLR_RT_TypeSpec_Instance candidateInst{};
-                                            if (!candidateInst.InitializeFromIndex(*candidateIdx) ||
-                                                candidateInst.genericTypeDef.data != cls.data ||
-                                                !candidateInst.IsClosedGenericType())
-                                            {
-                                                continue;
-                                            }
-
-                                            bool argsMatch = true;
-                                            for (int a = 0; a < argCount && argsMatch; a++)
-                                            {
-                                                CLR_RT_SignatureParser::Element candidateArg{};
-                                                if (!candidateInst.GetGenericParam(a, candidateArg) ||
-                                                    candidateArg.Class.data != resolvedArgs[a].data)
-                                                {
-                                                    argsMatch = false;
-                                                }
-                                            }
-
-                                            if (argsMatch)
-                                            {
-                                                closedMatch = candidateIdx;
-                                                break;
-                                            }
-                                        }
-                                    }
-
-                                    if (closedMatch != nullptr)
-                                    {
-                                        calleeInst.genericType = closedMatch;
-                                        nestedGenericTag = closedMatch;
-                                    }
-                                    else if (argCount == 1)
-                                    {
-                                        // Never set alongside genericType above — see CLAUDE.md §9.
-                                        calleeInst.arrayElementType = resolvedArgs[0];
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     {
                         const CLR_RT_TypeSpec_Index *tsForCctor = nullptr;
 
@@ -3416,10 +3491,11 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                         // check that...
                         //
                         changes = -calleeInst.target->argumentsCount;
-                        NANOCLR_CHECK_HRESULT(CLR_Checks::VerifyStackOK(
-                            *stack,
-                            stack->m_evalStackPos,
-                            changes)); // Check to see if we have enough parameters.
+                        NANOCLR_CHECK_HRESULT(
+                            CLR_Checks::VerifyStackOK(
+                                *stack,
+                                stack->m_evalStackPos,
+                                changes)); // Check to see if we have enough parameters.
                         stack->m_evalStackPos += changes;
 
                         top = stack->m_evalStackPos++; // Push back the result.
@@ -3438,6 +3514,17 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
 
                         dlg->m_cls = cls;
 
+                        if (calleeInst.genericType != nullptr && NANOCLR_INDEX_IS_VALID(*calleeInst.genericType))
+                        {
+                            CLR_RT_TypeSpec_Instance delegateType{};
+
+                            if (delegateType.InitializeFromIndex(*calleeInst.genericType) &&
+                                delegateType.genericTypeDef.data == cls.data && delegateType.IsClosedGenericType())
+                            {
+                                dlg->m_delegateTypeSpec = *calleeInst.genericType;
+                            }
+                        }
+
                         CLR_RT_MethodDef_Instance dlgInst{};
 
                         if (dlgInst.InitializeFromIndex(dlg->DelegateFtn()) == false)
@@ -3448,6 +3535,23 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                         if ((dlgInst.target->flags & CLR_RECORD_METHODDEF::MD_Static) == 0)
                         {
                             dlg->m_object.Assign(top[0]);
+
+                            CLR_RT_TypeDef_Instance declaring{};
+                            CLR_RT_TypeSpec_Index receiverTypeSpec;
+
+                            if (declaring.InitializeFromMethod(dlgInst))
+                            {
+                                HRESULT recoverHr = TryGetReceiverTypeSpec(&top[0], &declaring, receiverTypeSpec);
+
+                                if (recoverHr == S_OK)
+                                {
+                                    dlg->m_genericTypeSpec = receiverTypeSpec;
+                                }
+                                else if (FAILED(recoverHr) && declaring.target->genericParamCount > 0)
+                                {
+                                    NANOCLR_SET_AND_LEAVE(recoverHr);
+                                }
+                            }
                         }
 
                         top->SetObjectReference(dlg);
@@ -3455,10 +3559,11 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                     else
                     {
                         changes = calleeInst.target->argumentsCount;
-                        NANOCLR_CHECK_HRESULT(CLR_Checks::VerifyStackOK(
-                            *stack,
-                            stack->m_evalStackPos,
-                            -changes)); // Check to see if we have enough parameters.
+                        NANOCLR_CHECK_HRESULT(
+                            CLR_Checks::VerifyStackOK(
+                                *stack,
+                                stack->m_evalStackPos,
+                                -changes)); // Check to see if we have enough parameters.
                         top = stack->m_evalStackPos;
 
                         //
@@ -3477,12 +3582,7 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                         const CLR_RT_TypeSpec_Index *genericTypeForContext = nullptr;
                         CLR_RT_TypeSpec_Instance calleeOwnerTs{};
 
-                        if (nestedGenericTag != nullptr)
-                        {
-                            genericTypeForContext = nestedGenericTag;
-                        }
-                        else if (
-                            calleeInst.genericType != nullptr && NANOCLR_INDEX_IS_VALID(*calleeInst.genericType) &&
+                        if (calleeInst.genericType != nullptr && NANOCLR_INDEX_IS_VALID(*calleeInst.genericType) &&
                             calleeOwnerTs.InitializeFromIndex(*calleeInst.genericType) &&
                             calleeOwnerTs.genericTypeDef.data == cls.data &&
                             (calleeOwnerTs.IsClosedGenericType() ||
@@ -4722,57 +4822,127 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                         {
                             // this has to provide the closed instance of the type in the context of the caller'sc
                             CLR_RT_TypeSpec_Instance tsInst{};
-                            if (tsInst.ResolveToken(arg, assm, &stack->m_call) == false)
-                            {
-                                NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
-                            }
+                            bool arrayRow;
+                            CLR_RT_TypeDef_Index rowInnermost;
+                            CLR_RT_TypeSpec_Index rowElement;
+                            int rowLevels;
 
-                            // Check if this is an array type
-                            if (tsInst.levels > 0)
-                            {
-                                // This is an array
+                            NANOCLR_CHECK_HRESULT(
+                                CLR_RT_TypeSystem::ResolveArrayRow(
+                                    assm,
+                                    arg,
+                                    &stack->m_call,
+                                    stack->m_call.genericType,
+                                    arrayRow,
+                                    rowInnermost,
+                                    rowLevels,
+                                    rowElement,
+                                    true));
 
-                                // Create a fake reflection index to pass the element type and levels.
+                            if (arrayRow)
+                            {
                                 CLR_RT_ReflectionDef_Index reflex;
                                 reflex.kind = REFLECTION_TYPE;
-                                reflex.levels = tsInst.levels;
+                                reflex.levels = (CLR_UINT16)rowLevels;
+                                reflex.data.type = rowInnermost;
 
-                                // prefer generic type
-                                if (NANOCLR_INDEX_IS_VALID(tsInst.genericTypeDef) &&
-                                    NANOCLR_INDEX_IS_INVALID(tsInst.cachedElementType))
+                                if (NANOCLR_INDEX_IS_VALID(rowElement))
                                 {
-                                    reflex.data.type = tsInst.genericTypeDef;
-                                }
-                                else if (NANOCLR_INDEX_IS_VALID(tsInst.cachedElementType))
-                                {
-                                    reflex.data.type = tsInst.cachedElementType;
-                                }
-                                else
-                                {
-                                    NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
+                                    reflex.kind = REFLECTION_TYPESPEC;
+                                    reflex.data.typeSpec = rowElement;
                                 }
 
                                 evalPos[0].SetReflection(reflex);
                             }
                             else
                             {
-                                // prefer generic type
-                                if (NANOCLR_INDEX_IS_VALID(tsInst.genericTypeDef) &&
-                                    NANOCLR_INDEX_IS_INVALID(tsInst.cachedElementType))
+                                if (tsInst.ResolveToken(arg, assm, &stack->m_call) == false)
                                 {
-                                    evalPos[0].SetReflection((const CLR_RT_TypeSpec_Index &)tsInst.data);
+                                    NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
                                 }
-                                else if (NANOCLR_INDEX_IS_VALID(tsInst.cachedElementType))
-                                {
-                                    // set reflection with TypeDef instance
-                                    CLR_RT_TypeDef_Instance cls{};
-                                    cls.InitializeFromIndex(tsInst.cachedElementType);
 
-                                    evalPos[0].SetReflection(cls);
+                                // Check if this is an array type
+                                if (tsInst.levels > 0)
+                                {
+                                    // This is an array
+
+                                    // Create a fake reflection index to pass the element type and levels.
+                                    CLR_RT_ReflectionDef_Index reflex;
+                                    reflex.kind = REFLECTION_TYPE;
+                                    reflex.levels = tsInst.levels;
+
+                                    // prefer generic type
+                                    if (NANOCLR_INDEX_IS_VALID(tsInst.genericTypeDef) &&
+                                        NANOCLR_INDEX_IS_INVALID(tsInst.cachedElementType))
+                                    {
+                                        reflex.data.type = tsInst.genericTypeDef;
+                                    }
+                                    else if (NANOCLR_INDEX_IS_VALID(tsInst.cachedElementType))
+                                    {
+                                        reflex.data.type = tsInst.cachedElementType;
+                                    }
+                                    else
+                                    {
+                                        NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
+                                    }
+
+                                    CLR_RT_TypeSpec_Index elementSpec;
+
+                                    NANOCLR_CHECK_HRESULT(
+                                        CLR_RT_TypeSystem::GetElementGenericInstance(
+                                            assm,
+                                            arg,
+                                            &stack->m_call,
+                                            stack->m_call.genericType,
+                                            elementSpec));
+
+                                    if (NANOCLR_INDEX_IS_VALID(elementSpec))
+                                    {
+                                        reflex.kind = REFLECTION_TYPESPEC;
+                                        reflex.data.typeSpec = elementSpec;
+                                    }
+
+                                    evalPos[0].SetReflection(reflex);
                                 }
                                 else
                                 {
-                                    NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
+                                    // prefer generic type
+                                    if (NANOCLR_INDEX_IS_VALID(tsInst.genericTypeDef) &&
+                                        NANOCLR_INDEX_IS_INVALID(tsInst.cachedElementType))
+                                    {
+                                        CLR_RT_TypeSpec_Index closedSpec;
+
+                                        closedSpec.Clear();
+
+                                        if (!tsInst.IsClosedGenericType())
+                                        {
+                                            NANOCLR_CHECK_HRESULT(
+                                                CLR_RT_TypeSystem::GetElementGenericInstance(
+                                                    assm,
+                                                    arg,
+                                                    &stack->m_call,
+                                                    stack->m_call.genericType,
+                                                    closedSpec));
+                                        }
+
+                                        NANOCLR_CHECK_HRESULT(
+                                            evalPos[0].SetReflection(
+                                                NANOCLR_INDEX_IS_VALID(closedSpec)
+                                                    ? closedSpec
+                                                    : (const CLR_RT_TypeSpec_Index &)tsInst.data));
+                                    }
+                                    else if (NANOCLR_INDEX_IS_VALID(tsInst.cachedElementType))
+                                    {
+                                        // set reflection with TypeDef instance
+                                        CLR_RT_TypeDef_Instance cls{};
+                                        cls.InitializeFromIndex(tsInst.cachedElementType);
+
+                                        evalPos[0].SetReflection(cls);
+                                    }
+                                    else
+                                    {
+                                        NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
+                                    }
                                 }
                             }
                         }
@@ -4814,69 +4984,6 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                             }
 
                             evalPos[0].SetReflection(method);
-                        }
-                        break;
-
-                        case TBL_GenericParam:
-                        {
-                            CLR_RT_GenericParam_Instance genericParam;
-                            if (genericParam.ResolveToken(arg, assm) == false)
-                            {
-                                NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
-                            }
-
-                            // resolve the generic parameter in the context of the caller's generic type, if different
-                            // from the caller's assembly.
-                            if (stack->m_call.genericType != nullptr)
-                            {
-                                CLR_UINT32 rawGenericParamRow = CLR_DataFromTk(arg);
-
-                                CLR_RT_GenericParam_CrossReference gpCR =
-                                    stack->m_call.assembly->crossReferenceGenericParam[rawGenericParamRow];
-
-                                if (gpCR.typeOrMethodDef == TBL_MethodDef)
-                                {
-                                    // Method generic parameter (!!T)
-                                    // already resolved
-                                    evalPos[0].SetReflection(gpCR.classTypeDef);
-                                }
-                                else
-                                {
-                                    // Type generic parameter (!T)
-                                    if (stack->m_call.genericType == nullptr)
-                                    {
-                                        // No closed-generic context available: fall back to returning the
-                                        // declaring TYPE itself as the reflection result (rarely correct, but at least
-                                        // safe).
-                                        CLR_RT_TypeDef_Index fallbackTypeDef = gpCR.classTypeDef;
-                                        NANOCLR_CHECK_HRESULT(evalPos[0].SetReflection(fallbackTypeDef));
-                                    }
-                                    else
-                                    {
-                                        // closed TypeSpec
-                                        const CLR_RT_TypeSpec_Index *callerTypeSpec = stack->m_call.genericType;
-
-                                        CLR_RT_TypeSpec_Instance typeSpec;
-                                        if (!typeSpec.InitializeFromIndex(*callerTypeSpec))
-                                        {
-                                            NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
-                                        }
-
-                                        CLR_RT_SignatureParser::Element paramElement;
-                                        if (!typeSpec.GetGenericParam(genericParam.target->number, paramElement))
-                                        {
-                                            NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
-                                        }
-
-                                        NANOCLR_CHECK_HRESULT(evalPos[0].SetReflection(paramElement.Class));
-                                    }
-                                }
-                            }
-                            else
-                            {
-                                // No caller context??
-                                NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
-                            }
                         }
                         break;
 
@@ -5039,7 +5146,7 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                     CHECKSTACK(stack, evalPos);
 
                     CLR_RT_MethodDef_Instance method{};
-                    if (method.ResolveToken(arg, assm, stack->m_call.genericType) == false)
+                    if (method.ResolveToken(arg, assm, stack->m_call.genericType, &stack->m_call) == false)
                     {
                         NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
                     }
@@ -5047,6 +5154,8 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                     UPDATESTACK(stack, evalPos);
 
                     NANOCLR_CHECK_HRESULT(CLR_RT_HeapBlock_Delegate::CreateInstance(evalPos[0], method, stack));
+
+                    StoreDelegateGenericContext(evalPos[0], method, stack->m_call, true);
                     break;
                 }
 
@@ -5057,7 +5166,7 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                     FETCH_ARG_COMPRESSED_METHODTOKEN(arg, ip);
 
                     CLR_RT_MethodDef_Instance callee{};
-                    if (callee.ResolveToken(arg, assm, stack->m_call.genericType) == false)
+                    if (callee.ResolveToken(arg, assm, stack->m_call.genericType, &stack->m_call) == false)
                     {
                         NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
                     }
@@ -5068,7 +5177,8 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
 
                     CLR_RT_MethodDef_Index calleeReal;
 
-                    if (g_CLR_RT_EventCache.FindVirtualMethod(cls, callee, calleeReal) == false)
+                    if (g_CLR_RT_EventCache
+                            .FindVirtualMethod(cls, callee, calleeReal, callee.genericType, &evalPos[0]) == false)
                     {
                         NANOCLR_SET_AND_LEAVE(CLR_E_WRONG_TYPE);
                     }
@@ -5076,6 +5186,8 @@ HRESULT CLR_RT_Thread::Execute_IL(CLR_RT_StackFrame &stackArg)
                     UPDATESTACK(stack, evalPos);
 
                     NANOCLR_CHECK_HRESULT(CLR_RT_HeapBlock_Delegate::CreateInstance(evalPos[0], calleeReal, stack));
+
+                    StoreDelegateGenericContext(evalPos[0], callee, stack->m_call, false);
                     break;
                 }
 
