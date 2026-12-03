@@ -2204,6 +2204,22 @@ static bool FillValues(
                     ARRAYSIZE(dst->m_builtinValue),
                     text,
                     __min(dst->m_bytesInString, MAXSTRLEN(dst->m_builtinValue)));
+#if defined(PLATFORM_POSIX_HOST)
+                // The stock nf-debugger shows only this preview for a string over 128 bytes (copying the text it reads
+                // through the window into m_builtinValue throws), so a cut preview ends with "…" on a UTF-8 character
+                // boundary. It replaces a 128-byte string's marked preview with the full text.
+                if (dst->m_bytesInString > MAXSTRLEN(dst->m_builtinValue))
+                {
+                    static const char c_ellipsis[] = "\xE2\x80\xA6";
+                    size_t cut = MAXSTRLEN(dst->m_builtinValue) - (sizeof(c_ellipsis) - 1);
+                    while (cut > 0 && (dst->m_builtinValue[cut] & 0xC0) == 0x80)
+                    {
+                        cut--;
+                    }
+
+                    memcpy(&dst->m_builtinValue[cut], c_ellipsis, sizeof(c_ellipsis)); // with its NUL
+                }
+#endif
             }
             else
             {
