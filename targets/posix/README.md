@@ -297,6 +297,23 @@ IPv4 addresses exposed by the managed snapshot.
     and be writable by nobody else. Reach it with `ssh -L 127.0.0.1:PORT:/path`.
   - `--debug-listen [addr:]port` is TCP on `127.0.0.1`, or on `addr`. A non-loopback `addr` needs
     `--debug-allow-remote`, and prints a warning.
+  - `--debug-token-file /path` (TCP only) makes every TCP session authenticate before any command but Ping, with
+    upstream's `Monitor_Authenticate` and `WireProtocol_Auth.c`. The file must be a regular file of this user that no
+    one else can read or write, in a directory only this user can write (as for the socket), holding 1 to 64 bytes
+    (one trailing newline is ignored).
+    - A new connection authenticates again.
+    - Three wrong tokens in a row, over any number of connections, drop the client: anything it queued is discarded,
+      and no client is accepted for 1 s (`debugger: client refused (hold-off)` on stderr). The transport keeps this
+      count, because upstream's resets with every session.
+    - A Ping before authenticating, as a request or as a reply, is answered but changes nothing: it neither starts a
+      program held by `--wait-for-debugger` nor turns on output forwarding. Authenticating enables the debugger as
+      that Ping would have, and output reaches only an authenticated session.
+    - The count is global, so a local process that sends three wrong tokens every second keeps every debugger out,
+      the legitimate one included. That denial of service was possible before too; the token only stops the
+      process from getting in.
+
+    Without a token file, `Monitor_Authenticate` accepts any token, as upstream does with no token set, and so does a
+    Unix-socket session, whose file mode already decides who connects.
   - `--wait-for-debugger` stops before the assemblies load, until a debugger resumes the program. A client that
     connects and leaves before then doesn't start it.
   - `--debug-after-exit` keeps serving the debugger after the program ends.
@@ -314,11 +331,17 @@ IPv4 addresses exposed by the managed snapshot.
     then the client is dropped. `Monitor_Message` text is dropped instead (and counted) once 256 KiB are waiting.
   - **Output.** While a debugger is connected, `CLR_Debug::Emit` output also goes to it as `Monitor_Message`,
     besides stdout.
+  - **Tracing.** `NANOCLR_DEBUG_TRACE=1` prints a `debugger: trace in|out` line on stderr for every packet dispatched
+    or sent: monotonic time in ms, command, sequence, reply-to, flags, size and the first 16 payload bytes in hex.
+    Those bytes can be memory, deployed code or program output; `Monitor_Authenticate` payloads are never printed. For
+    diagnosis only.
   - **Disconnecting** clears the breakpoints and the `Stopped`, `Enabled`, `SourceLevelDebugging`, `PauseTimers`
     and `NoCompaction` conditions, and resumes the threads the client suspended (`Debugging_Thread_Suspend`), so a
     stopped program runs on. The exception is `Stopped` under `--wait-for-debugger` before the program starts.
   - The `nanoCLR_WireProtocol*` exports and the transmit/receive callback setters are left out of this build. They
-    would run the handlers on the caller's thread.
+    would run the handlers on the caller's thread. So is upstream's channel dispatcher (`WireProtocol_Transport.c`,
+    for lwIP targets), which receives and sends on its own thread; only its token check (`WireProtocol_Auth.c`) is
+    built in.
 - **Refused.**
   - These commands get a NACK and a `debugger: refused command 0x...` line on stderr: `Monitor_Execute`,
     `Monitor_QueryConfiguration`, `Monitor_ConfigurationOperation`, `Monitor_StorageOperation`,
@@ -355,10 +378,11 @@ IPv4 addresses exposed by the managed snapshot.
   3 repetitions) an idle ON build ran 5.6% fewer operations stop-the-world (pauses unchanged) and 8.9% fewer
   incremental with allocation pacing, with more aborted cycles (24–36 against 4–9 per run). Measure the GC with
   the option OFF.
-- **Security model.** There is no authentication. Whoever connects can deploy code, create threads and evaluate
-  functions, so they run arbitrary managed code with the process's rights: as root on QNX, including message
-  passing, I2C and GPIO. Access to the endpoint is the whole boundary. Use the Unix socket, or loopback plus an SSH
-  tunnel with pinned host keys.
+- **Security model.** Whoever is let in can deploy code, create threads and evaluate functions, so they run
+  arbitrary managed code with the process's rights: as root on QNX, including message passing, I2C and GPIO. Access
+  to the endpoint is the boundary, plus the token on TCP. Use the Unix socket, or loopback plus an SSH tunnel with
+  pinned host keys; on loopback TCP, any local process can connect unless `--debug-token-file` is given. The token
+  travels in clear text: it keeps other local processes out, not someone who can read the connection.
 - **Not yet.**
   - Set Next Statement (`Debugging_Stack_SetIP`) is refused, see above.
   - Strings can't be changed from the debugger (hosts write them through `Monitor_WriteMemory`), so function

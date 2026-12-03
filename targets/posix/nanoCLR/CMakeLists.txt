@@ -330,8 +330,37 @@ else()
     set(NANOCLR_PLATFORM_NAME "Linux")
 endif()
 
+# The nanoCLR version (the startup banner, TargetInfo, ReleaseInfo) follows version.json, as CI builds of the other
+# targets do (BUILD_VERSION, from version.json). Debugger hosts pick the PE format from its major version (2 and up:
+# NFMRK2), so target_os.h's 1.16 fallback made them refuse to deploy.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${REPO_ROOT}/version.json)
+file(READ ${REPO_ROOT}/version.json NANOCLR_POSIX_VERSION_JSON)
+string(JSON NANOCLR_POSIX_FIRMWARE_VERSION GET "${NANOCLR_POSIX_VERSION_JSON}" version)
+if(NOT NANOCLR_POSIX_FIRMWARE_VERSION MATCHES "^([0-9]+)\\.([0-9]+)(\\.([0-9]+))?([-+].*)?$")
+    message(FATAL_ERROR "version.json: unexpected version '${NANOCLR_POSIX_FIRMWARE_VERSION}'")
+endif()
+set(NANOCLR_POSIX_VERSION_PARTS ${CMAKE_MATCH_1} ${CMAKE_MATCH_2})
+if(NOT "${CMAKE_MATCH_4}" STREQUAL "")
+    list(APPEND NANOCLR_POSIX_VERSION_PARTS ${CMAKE_MATCH_4})
+else()
+    list(APPEND NANOCLR_POSIX_VERSION_PARTS 0)
+endif()
+set(NANOCLR_POSIX_VERSION_NAMES MAJOR MINOR BUILD)
+set(NANOCLR_POSIX_VERSION_DEFINITIONS)
+foreach(name part IN ZIP_LISTS NANOCLR_POSIX_VERSION_NAMES NANOCLR_POSIX_VERSION_PARTS)
+    # the wire protocol carries each part as an unsigned short; math() also drops leading zeros (no octal literals)
+    math(EXPR part "${part}")
+    if(part GREATER 65535)
+        message(FATAL_ERROR "version.json: version part ${part} is greater than 65535")
+    endif()
+    list(APPEND NANOCLR_POSIX_VERSION_DEFINITIONS VERSION_${name}=${part}U)
+endforeach()
+list(APPEND NANOCLR_POSIX_VERSION_DEFINITIONS VERSION_REVISION=0U)
+message(STATUS "nanoCLR version ${NANOCLR_POSIX_FIRMWARE_VERSION} (version.json)")
+
 # Shared compile definitions used by both the library and the test harness.
 set(NANOCLR_POSIX_COMMON_DEFINITIONS
+    ${NANOCLR_POSIX_VERSION_DEFINITIONS}
     PLATFORM_POSIX_HOST=1
     NANOCLR_HOST_POSIX=1
     NANOCLR_HOST_APPLE=${NANOCLR_HOST_APPLE}
@@ -413,11 +442,15 @@ if(NANO_POSIX_ENABLE_DEBUGGER)
         ${REPO_ROOT}/src/CLR/Messaging/Messaging.cpp
         ${REPO_ROOT}/src/CLR/WireProtocol/WireProtocol_App_Interface.c
         ${REPO_ROOT}/src/CLR/WireProtocol/WireProtocol_Message.c
+        # Monitor_Authenticate's token check. Not WireProtocol_Transport.c: the posix transport has its own reader
+        # thread and sends only from the CLR thread, so it defines WP_ReceiveBytes/WP_TransmitMessage itself.
+        ${REPO_ROOT}/src/CLR/WireProtocol/WireProtocol_Auth.c
     )
     # as C++: the posix HAL time functions they call are C++ (targetHAL_Time.h)
     set_source_files_properties(
         ${REPO_ROOT}/src/CLR/WireProtocol/WireProtocol_App_Interface.c
         ${REPO_ROOT}/src/CLR/WireProtocol/WireProtocol_Message.c
+        ${REPO_ROOT}/src/CLR/WireProtocol/WireProtocol_Auth.c
         PROPERTIES LANGUAGE CXX)
     target_include_directories(nanoFramework.nanoCLR PRIVATE ${REPO_ROOT}/src/CLR/WireProtocol)
     target_compile_definitions(nanoFramework.nanoCLR PRIVATE NANOCLR_POSIX_DEBUGGER NANOCLR_ENABLE_SOURCELEVELDEBUGGING)

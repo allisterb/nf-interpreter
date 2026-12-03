@@ -9,18 +9,22 @@
 // unless NANOCLR_DEBUG_ALLOW_REMOTE=1). A reader thread frames packets into a bounded queue and wakes the CLR with
 // SYSTEM_EVENT_FLAG_DEBUGGER_ACTIVITY; the CLR thread dispatches them (PosixDebugger_ProcessQueue) and is the only
 // thread that sends, so no handler races the interpreter or the collector. Whoever connects controls a process
-// that may run as root: access to the endpoint is the whole security boundary.
+// that may run as root: access to the endpoint is the security boundary, plus, on TCP, an optional pre-shared token
+// (NANOCLR_DEBUG_TOKEN_FILE) that upstream's Monitor_Authenticate checks (WireProtocol_Auth.c) before any other
+// command is dispatched.
 
 #include <nanoCLR_Runtime.h>
 #include <nanoCLR_Debugging.h>
 #include <nanoCLR_Messaging.h>
 #include <WireProtocol_Message.h>
 #include <WireProtocol_MonitorCommands.h>
+#include <WireProtocol_Transport.h>
 #include <nanoHAL_Power.h>
 #include "WireProtocol_HAL_Interface_Posix.h"
 
 #include <algorithm>
 #include <arpa/inet.h>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
@@ -75,6 +79,8 @@ namespace
 const size_t c_queueCapacity = 64;          // packets; the reader stops reading while the queue is full
 const size_t c_outputCapacity = 256 * 1024; // bytes waiting to be sent before Monitor_Message text is dropped
 const int c_replyTimeoutMs = 2000;          // a reply that cannot be sent in this time drops the client
+const uint64_t c_dropHoldOffMs = 1000;      // after too many wrong tokens, no client is accepted for this long
+const uint32_t c_maxAuthFailures = 3;       // wrong tokens in a row, over connections, before that (upstream's count)
 
 struct Item
 {
@@ -105,6 +111,7 @@ std::string s_unixPath;
 bool s_started = false;
 bool s_waitForDebugger = false; // the run waits for a debugger before Main
 pthread_t s_clrThread;
+std::atomic<uint64_t> s_holdOffUntilMs{0}; // NowMs() before which a new client is closed at once
 
 // CLR thread only
 std::vector<uint8_t> s_output; // whole frames, sent in order; a started frame is always finished
@@ -112,6 +119,9 @@ bool s_sendFailed = false;     // the client is being dropped: send nothing more
 bool s_inForward = false;
 std::vector<uint32_t> s_suspended; // threads the client suspended (Debugging_Thread_Suspend) and hasn't resumed
 uint64_t s_droppedMessages = 0;    // Monitor_Message frames dropped because the client did not keep up
+uint32_t s_authClient = 0;         // the connection WireProtocol_Auth.c's session state belongs to
+uint32_t s_authFailures = 0;       // wrong tokens in a row, over connections (CountAuthentication)
+bool s_trace = false;              // NANOCLR_DEBUG_TRACE=1: a stderr line per packet dispatched or sent
 
 bool OnClrThread()
 {
@@ -123,6 +133,37 @@ uint64_t NowMs()
     timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
+
+// "debugger: trace in|out t=<monotonic ms> cmd=... seq=... reply=... flags=... size=... data=<first 16 bytes>", with
+// no data for Monitor_Authenticate (its token)
+void Trace(const char *direction, const WP_Packet &header, const uint8_t *payload)
+{
+    if (!s_trace)
+    {
+        return;
+    }
+
+    char data[2 * 16 + 1] = "";
+    if (payload != nullptr && header.m_cmd != CLR_DBG_Commands_c_Monitor_Authenticate)
+    {
+        for (uint32_t i = 0; i < header.m_size && i < 16; i++)
+        {
+            snprintf(data + 2 * i, 3, "%02X", payload[i]);
+        }
+    }
+
+    fprintf(
+        stderr,
+        "debugger: trace %s t=%llu cmd=0x%08X seq=%u reply=%u flags=0x%08X size=%u data=%s\n",
+        direction,
+        (unsigned long long)NowMs(),
+        (unsigned)header.m_cmd,
+        (unsigned)header.m_seq,
+        (unsigned)header.m_seqReply,
+        (unsigned)header.m_flags,
+        (unsigned)header.m_size,
+        data);
 }
 
 // Rejected outright: code execution, the configuration and storage blocks, SSL, the managed messaging endpoints,
@@ -156,6 +197,12 @@ bool IsRefused(uint32_t cmd)
 bool Fail(const char *what, const std::string &detail)
 {
     fprintf(stderr, "error: --debug-listen: %s%s\n", what, detail.c_str());
+    return false;
+}
+
+bool TokenFail(const char *what)
+{
+    fprintf(stderr, "error: --debug-token-file: %s\n", what);
     return false;
 }
 
@@ -199,6 +246,73 @@ bool IsPrivateDirectory(const std::string &dir, std::string &real)
 
     real = resolved;
     return IsGuarded(real, false) && lstat(real.c_str(), &st) == 0 && st.st_uid == geteuid() && (st.st_mode & 022) == 0;
+}
+
+void Wipe(uint8_t *data, size_t size)
+{
+    volatile uint8_t *p = data;
+    while (size-- > 0)
+    {
+        *p++ = 0;
+    }
+}
+
+// Sets the token TCP clients authenticate with: a regular file of this user that no one else can read or write, in a
+// directory only this user can write (IsPrivateDirectory, as for the socket), holding 1 to WP_AUTH_TOKEN_MAX_LENGTH
+// bytes (one trailing newline is not part of it).
+bool LoadToken(const std::string &path)
+{
+    const size_t slash = path.find_last_of('/');
+    std::string dir;
+    if (path.size() < 2 || path[0] != '/' || slash == path.size() - 1 ||
+        !IsPrivateDirectory(slash == 0 ? "/" : path.substr(0, slash), dir))
+    {
+        return TokenFail("must be an absolute path in a directory that belongs to this user and only it can write");
+    }
+
+    // O_NONBLOCK: a FIFO must not block the start; fstat on the opened file, so what is checked is what is read
+    const std::string file = (dir == "/" ? std::string() : dir) + path.substr(slash); // not "//name"
+    const int fd = open(file.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0)
+    {
+        return TokenFail(strerror(errno));
+    }
+
+    struct stat st;
+    uint8_t token[WP_AUTH_TOKEN_MAX_LENGTH + 3];
+    ssize_t n = -1;
+    const char *problem = nullptr;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
+    {
+        problem = "not a regular file";
+    }
+    else if (st.st_uid != geteuid() || (st.st_mode & 077) != 0)
+    {
+        problem = "must belong to this user and be readable by no one else (mode 0600 or 0400)";
+    }
+    else if ((n = read(fd, token, sizeof(token))) < 0)
+    {
+        problem = strerror(errno);
+    }
+
+    close(fd);
+    if (problem == nullptr && n > 0 && token[n - 1] == '\n')
+    {
+        n -= n > 1 && token[n - 2] == '\r' ? 2 : 1;
+    }
+
+    if (problem == nullptr && (n < 1 || n > WP_AUTH_TOKEN_MAX_LENGTH))
+    {
+        problem = "the token must be 1 to 64 bytes";
+    }
+
+    if (problem == nullptr)
+    {
+        WP_Auth_SetToken(token, (uint32_t)n);
+    }
+
+    Wipe(token, sizeof(token));
+    return problem == nullptr || TokenFail(problem);
 }
 
 bool ListenUnix(const std::string &given)
@@ -334,11 +448,23 @@ bool ListenTcp(const std::string &spec)
             return Fail("not a loopback address (needs --debug-allow-remote): ", host);
         }
 
-        fprintf(
-            stderr,
-            "warning: the debugger listens on %s with no authentication: anyone who can reach it controls this "
-            "process\n",
-            spec.c_str());
+        // the token (loaded before this) is the only protection a network listener has
+        if (WP_Auth_HasToken())
+        {
+            fprintf(
+                stderr,
+                "warning: the debugger listens on %s; the token, sent in clear, is all that stops anyone who can "
+                "reach it from controlling this process\n",
+                spec.c_str());
+        }
+        else
+        {
+            fprintf(
+                stderr,
+                "warning: the debugger listens on %s with no authentication: anyone who can reach it controls this "
+                "process\n",
+                spec.c_str());
+        }
     }
 
     s_listenFd = socket(AF_INET, SOCK_STREAM, 0);
@@ -472,6 +598,19 @@ bool ReadClient(int fd, uint32_t client)
     }
 }
 
+// Closes a client that connects during the hold-off after too many wrong tokens, saying so. False otherwise.
+bool RefusedForHoldOff(int fd)
+{
+    if (NowMs() >= s_holdOffUntilMs.load())
+    {
+        return false;
+    }
+
+    fprintf(stderr, "debugger: client refused (hold-off)\n");
+    close(fd);
+    return true;
+}
+
 void ReaderMain()
 {
     for (;;)
@@ -495,6 +634,11 @@ void ReaderMain()
 
         const int fd = AcceptOne();
         if (fd < 0)
+        {
+            continue;
+        }
+
+        if (RefusedForHoldOff(fd))
         {
             continue;
         }
@@ -554,7 +698,7 @@ void ReaderMain()
             if (poll(&pfd, 1, 0) > 0)
             {
                 const int other = AcceptOne();
-                if (other >= 0)
+                if (other >= 0 && !RefusedForHoldOff(other))
                 {
                     close(other);
                 }
@@ -703,6 +847,27 @@ void EndSession(uint32_t client)
     g_CLR_RT_ExecutionEngine.m_iDebugger_Conditions = g_CLR_RT_ExecutionEngine.m_iDebugger_Conditions & ~conditions;
 }
 
+// After a Monitor_Authenticate that needed a token. WireProtocol_Auth.c counts wrong tokens per session, and a new
+// connection starts a new session, so this count survives reconnecting: c_maxAuthFailures wrong tokens in a row, over
+// any number of connections, drop the client and hold off new ones (WP_Transport_DropClient). A success also does
+// what the client's Ping did not do before it (ProcessQueue): enable the debugger.
+void CountAuthentication(bool ok)
+{
+    if (ok)
+    {
+        s_authFailures = 0;
+        g_CLR_RT_ExecutionEngine.m_iDebugger_Conditions =
+            g_CLR_RT_ExecutionEngine.m_iDebugger_Conditions | CLR_RT_ExecutionEngine::c_fDebugger_Enabled;
+        return;
+    }
+
+    if (++s_authFailures >= c_maxAuthFailures)
+    {
+        s_authFailures = 0;
+        WP_Transport_DropClient();
+    }
+}
+
 } // namespace
 
 //--// transport entry points
@@ -711,6 +876,8 @@ bool PosixDebugger_Start(bool waitForDebugger)
 {
     s_clrThread = pthread_self();
     s_waitForDebugger = waitForDebugger;
+    const char *trace = getenv("NANOCLR_DEBUG_TRACE");
+    s_trace = trace != nullptr && strcmp(trace, "1") == 0;
 
     const char *spec = getenv("NANOCLR_DEBUG_LISTEN");
     if (spec == nullptr || *spec == '\0')
@@ -719,7 +886,20 @@ bool PosixDebugger_Start(bool waitForDebugger)
     }
 
     const std::string endpoint(spec);
-    const bool listening = endpoint.rfind("unix:", 0) == 0 ? ListenUnix(endpoint.substr(5)) : ListenTcp(endpoint);
+    const bool unixSocket = endpoint.rfind("unix:", 0) == 0;
+    const char *tokenFile = getenv("NANOCLR_DEBUG_TOKEN_FILE");
+    const bool hasTokenFile = tokenFile != nullptr && *tokenFile != '\0';
+    if (hasTokenFile && (unixSocket || !LoadToken(tokenFile)))
+    {
+        if (unixSocket)
+        {
+            TokenFail("applies to a TCP endpoint; the Unix socket's file mode already decides who connects");
+        }
+
+        return false;
+    }
+
+    const bool listening = unixSocket ? ListenUnix(endpoint.substr(5)) : ListenTcp(endpoint);
     const bool ok = listening && (listen(s_listenFd, 1) == 0 || Fail("listen: ", strerror(errno))) &&
                     (pipe(s_stopPipe) == 0 || Fail("pipe: ", strerror(errno)));
     if (!ok)
@@ -740,9 +920,26 @@ bool PosixDebugger_Start(bool waitForDebugger)
     s_started = true;
     s_reader = std::thread(ReaderMain);
 
-    printf("Debugger listening on %s\n", spec);
+    printf("Debugger listening on %s%s\n", spec, hasTokenFile ? " (token required)" : "");
     fflush(stdout);
     return true;
+}
+
+// Monitor_Authenticate after too many wrong tokens: the reply goes out, then the client is dropped and no other is
+// accepted for c_dropHoldOffMs.
+extern "C" void WP_Transport_DropClient(void)
+{
+    if (!s_started || !OnClrThread())
+    {
+        return;
+    }
+
+    s_holdOffUntilMs.store(NowMs() + c_dropHoldOffMs);
+    const int fd = ClientFd();
+    if (fd >= 0 && SendAll(fd))
+    {
+        DropClient();
+    }
 }
 
 void PosixDebugger_Stop()
@@ -836,14 +1033,25 @@ void PosixDebugger_ProcessQueue()
             continue;
         }
 
-        if (!current)
+        // nothing more from a client being dropped (a reply it can't take, too many wrong tokens), even if it queued
+        // more before the reader saw the end of its connection
+        if (!current || s_sendFailed)
         {
             continue;
+        }
+
+        // A new connection is a new session: it authenticates again. Only TCP is a network session; the Unix socket's
+        // file mode already limits who connects.
+        if (item.client != s_authClient)
+        {
+            s_authClient = item.client;
+            WP_Auth_SessionChanged(s_unixPath.empty());
         }
 
         WP_Message msg;
         msg.m_header = item.header;
         msg.m_payload = item.payload.get();
+        Trace("in", msg.m_header, msg.m_payload);
 
         if (IsRefused(msg.m_header.m_cmd))
         {
@@ -856,8 +1064,12 @@ void PosixDebugger_ProcessQueue()
             continue;
         }
 
-        // threads the debugger suspends are resumed when it leaves (EndSession)
-        if ((msg.m_header.m_flags & WP_Flags_c_Reply) == 0)
+        const bool request = (msg.m_header.m_flags & WP_Flags_c_Reply) == 0;
+        const bool authenticated = WP_Auth_IsAuthenticated();
+
+        // threads the debugger suspends are resumed when it leaves (EndSession); a session that is not
+        // authenticated has its suspend refused, so it must not make the leave resume a thread the program suspended
+        if (request && authenticated)
         {
             const uint32_t pid = *(const uint32_t *)msg.m_payload;
             if (msg.m_header.m_cmd == CLR_DBG_Commands::c_Debugging_Thread_Suspend)
@@ -870,7 +1082,24 @@ void PosixDebugger_ProcessQueue()
             }
         }
 
+        // Ping is answered before authentication, but must not change the conditions then: it would start a program
+        // held by --wait-for-debugger, or turn on forwarding the program's output (Enabled). That goes for a Ping sent
+        // as a reply too, which Monitor_Ping also acts on.
+        const int keep = CLR_RT_ExecutionEngine::c_fDebugger_Stopped | CLR_RT_ExecutionEngine::c_fDebugger_Enabled;
+        const int before = g_CLR_RT_ExecutionEngine.m_iDebugger_Conditions & keep;
+
         WP_App_ProcessPayload(&msg);
+
+        if (!authenticated && msg.m_header.m_cmd == CLR_DBG_Commands_c_Monitor_Ping)
+        {
+            g_CLR_RT_ExecutionEngine.m_iDebugger_Conditions =
+                (g_CLR_RT_ExecutionEngine.m_iDebugger_Conditions & ~keep) | before;
+        }
+
+        if (request && msg.m_header.m_cmd == CLR_DBG_Commands_c_Monitor_Authenticate && WP_Auth_IsRequired())
+        {
+            CountAuthentication(WP_Auth_IsAuthenticated());
+        }
     }
 }
 
@@ -881,7 +1110,8 @@ void PosixDebugger_ClrStarted()
 
 void PosixDebugger_ForwardOutput(const char *text, size_t len)
 {
-    if (!s_started || s_inForward || !OnClrThread() || !CLR_EE_DBG_IS(Enabled) || CLR_EE_DBG_IS(Quiet))
+    if (!s_started || s_inForward || !OnClrThread() || !CLR_EE_DBG_IS(Enabled) || CLR_EE_DBG_IS(Quiet) ||
+        !WP_Auth_IsAuthenticated())
     {
         return;
     }
@@ -955,6 +1185,8 @@ extern "C"
             s_droppedMessages++;
             return false;
         }
+
+        Trace("out", message->m_header, message->m_payload);
 
         const uint8_t *header = (const uint8_t *)&message->m_header;
         s_output.insert(s_output.end(), header, header + sizeof(message->m_header));
