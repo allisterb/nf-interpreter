@@ -1180,6 +1180,23 @@ The interop table in `posix_stubs.cpp` registers the same portable set as the wi
 Not included (require a network stack or platform filesystem not present on the host):
 `nanoFramework.Networking.Sntp`, `System.IO.FileSystem`.
 
+**`native_assemblies.json` (QCLR).** Configuring a build writes this file into the build folder, in the schema
+`FindNF_NativeAssemblies.cmake` writes for the other targets (`schemaVersion` 1: `target`, `nanoCLRVersion`, and
+`nativeAssemblies` entries `{name, contractHash, variant}`). The generator is `nanoCLR/NativeAssembliesManifest.cmake`.
+- It lists the table's entries whose definition is in a source file the build compiles, so the options decide which
+  assemblies appear (`QClr.Qnx` only with `NANO_POSIX_QNX_IPC`).
+- `mscorlib` is the `reflection` variant.
+- `EventSink_DriverProcs`, a driver hook rather than an assembly, is left out as upstream leaves it out. Any other
+  entry without a literal hash fails configure.
+- Commented-out table lines don't count.
+- Configuring fails if an unconditional table entry has no definition in the compiled sources.
+- `posix_stubs.cpp` and every source holding a listed definition are configure dependencies. A changed hash
+  (regenerated stubs, an upstream sync) reconfigures the build, so the manifest can't go stale beside a rebuilt
+  binary.
+
+QCLR's SDK (`src/QClr.Sdk`) checks every `.pe` it would deploy against this file. A listed hash only means nanoCLR
+will load the assembly: the stub assemblies above match their hashes, then throw when called.
+
 ## Known Limitations
 
 - macOS and Linux networking is IPv4-only; TLS clients and HTTPS servers are supported with the limitations above.

@@ -460,6 +460,16 @@ if(NANO_POSIX_ENABLE_DEBUGGER)
     endif()
 endif()
 
+# native_assemblies.json in the build folder: the name and contract hash of each native assembly this build includes,
+# as the other targets write it. QCLR's SDK checks deployed PEs against it.
+include(${CMAKE_CURRENT_SOURCE_DIR}/NativeAssembliesManifest.cmake)
+list(JOIN NANOCLR_POSIX_VERSION_PARTS "." NANOCLR_POSIX_MANIFEST_VERSION)
+nano_posix_write_native_manifest(
+    nanoFramework.nanoCLR
+    ${CMAKE_CURRENT_SOURCE_DIR}/posix_stubs.cpp
+    "posix-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}"
+    "${NANOCLR_POSIX_MANIFEST_VERSION}.0")
+
 # Hide all symbols by default; only NANOCLRNATIVE_API-marked symbols are exported.
 target_compile_options(nanoFramework.nanoCLR PRIVATE -fvisibility=hidden)
 
