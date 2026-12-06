@@ -9,8 +9,8 @@
 // Usage:
 //   nanoFramework.nanoCLR.test [--ca-bundle path] [--gc-profile batch|interactive|lowlatency]
 //                              [--debug-listen unix:/path|[addr:]port [--debug-allow-remote]
-//                               [--debug-token-file path] [--wait-for-debugger] [--debug-after-exit]
-//                               [--deploy-size MiB]] [--assemblies] file1.pe [file2.pe ...]
+//                               [--debug-token-file path] [--wait-for-debugger [--debug-attach-timeout seconds]]
+//                               [--debug-after-exit] [--deploy-size MiB]] [--assemblies] file1.pe [file2.pe ...]
 //
 // --gc-profile sets NANOCLR_GC_PROFILE and needs a NANO_POSIX_GC_INCREMENTAL=ON build.
 // The debugger flags need a NANO_POSIX_ENABLE_DEBUGGER=ON build. --debug-listen opens the debugger endpoint: a
@@ -19,7 +19,8 @@
 // TCP, --debug-token-file (a file only its owner can read, in a directory only it can write, holding 1 to 64 bytes)
 // makes a client authenticate with that token (Monitor_Authenticate) before any other command; without it, any
 // local process that can reach the port is accepted. --wait-for-debugger stops before Main until a debugger resumes
-// the program;
+// the program; with --debug-attach-timeout, the run ends (exit 1) if no debugger has attached by then (authenticated
+// when a token is required, then sent a command other than Ping or released the program).
 // --debug-after-exit keeps serving the debugger after the program ends. --deploy-size sets the RAM region a
 // debugger deploys assemblies into (default 16 MiB); a ClrOnly reboot loads them, replacing the command line's of the
 // same name.
@@ -117,11 +118,24 @@ int main(int argc, char **argv)
     bool debugAfterExit = false;
     const char *deploySize = nullptr;
     const char *debugTokenFile = nullptr;
+    const char *debugAttachTimeout = nullptr;
 #endif
 
     for (int i = 1; i < argc; i++)
     {
 #if defined(NANOCLR_POSIX_DEBUGGER)
+        if (std::strcmp(argv[i], "--debug-attach-timeout") == 0)
+        {
+            char *end = nullptr;
+            const long seconds = i + 1 < argc ? std::strtol(argv[i + 1], &end, 10) : 0;
+            if (debugAttachTimeout != nullptr || i + 1 >= argc || *end != '\0' || seconds < 1 || seconds > 86400)
+            {
+                std::cerr << "error: --debug-attach-timeout requires a time in seconds from 1 to 86400, once\n";
+                return 1;
+            }
+            debugAttachTimeout = argv[++i];
+            continue;
+        }
         if (std::strcmp(argv[i], "--debug-token-file") == 0)
         {
             if (debugTokenFile != nullptr || i + 1 >= argc || argv[i + 1][0] != '/')
@@ -237,6 +251,12 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    if (debugAttachTimeout != nullptr && !waitForDebugger)
+    {
+        std::cerr << "error: --debug-attach-timeout needs --wait-for-debugger\n";
+        return 1;
+    }
+
     // Read by the debugger transport and the deployment region at startup. Only these flags open an endpoint, never
     // the inherited environment.
     const int listenSet =
@@ -248,7 +268,9 @@ int main(int argc, char **argv)
                               : unsetenv("NANOCLR_DEPLOY_SIZE");
     const int tokenSet = debugTokenFile != nullptr ? setenv("NANOCLR_DEBUG_TOKEN_FILE", debugTokenFile, 1)
                                                    : unsetenv("NANOCLR_DEBUG_TOKEN_FILE");
-    if (listenSet != 0 || remoteSet != 0 || deploySet != 0 || tokenSet != 0)
+    const int attachSet = debugAttachTimeout != nullptr ? setenv("NANOCLR_DEBUG_ATTACH_TIMEOUT", debugAttachTimeout, 1)
+                                                        : unsetenv("NANOCLR_DEBUG_ATTACH_TIMEOUT");
+    if (listenSet != 0 || remoteSet != 0 || deploySet != 0 || tokenSet != 0 || attachSet != 0)
     {
         std::cerr << "error: cannot configure the debugger: " << std::strerror(errno) << "\n";
         return 1;

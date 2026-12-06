@@ -4256,7 +4256,7 @@ bool CLR_DBG_Debugger::Debugging_Info_SetJMC_Type(const CLR_RT_TypeDef_Index &id
         return false;
 
     td = inst.target;
-    totMethods = td->virtualMethodCount + td->instanceMethodCount + td->staticFieldsCount;
+    totMethods = td->virtualMethodCount + td->instanceMethodCount + td->staticMethodCount;
 
     for (int i = 0; i < totMethods; i++)
     {

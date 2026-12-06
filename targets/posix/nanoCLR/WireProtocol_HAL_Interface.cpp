@@ -112,6 +112,8 @@ bool s_started = false;
 bool s_waitForDebugger = false; // the run waits for a debugger before Main
 pthread_t s_clrThread;
 std::atomic<uint64_t> s_holdOffUntilMs{0}; // NowMs() before which a new client is closed at once
+std::thread s_watchdog;                    // --debug-attach-timeout (NANOCLR_DEBUG_ATTACH_TIMEOUT)
+bool s_attached = false;                   // a debugger has attached (MarkAttached); guarded by s_mutex
 
 // CLR thread only
 std::vector<uint8_t> s_output; // whole frames, sent in order; a started frame is always finished
@@ -868,6 +870,48 @@ void CountAuthentication(bool ok)
     }
 }
 
+// After a packet is dispatched: a debugger has attached once the session is authenticated (always, when no token is
+// required) and it has sent a request other than a Ping, which a probe or a device scan sends too, or released the
+// program --wait-for-debugger holds, which a Ping without Monitor_Ping_c_Ping_DbgFlag_Stop does when no token is
+// required.
+void MarkAttached(uint32_t cmd, bool request, bool released)
+{
+    if (!WP_Auth_IsAuthenticated() || !(released || (request && cmd != CLR_DBG_Commands_c_Monitor_Ping)))
+    {
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(s_mutex);
+        if (s_attached)
+        {
+            return;
+        }
+
+        s_attached = true;
+    }
+
+    s_changed.notify_all();
+}
+
+// --debug-attach-timeout: ends the process if no debugger has attached in time. The program is still held before its
+// assemblies load (--wait-for-debugger), so nothing of it has run that an exit could interrupt.
+void WatchdogMain(uint64_t timeoutMs)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    std::unique_lock<std::mutex> lock(s_mutex);
+    if (s_changed.wait_until(lock, deadline, [] { return s_attached || !s_started; }))
+    {
+        return;
+    }
+
+    // not under the mutex: a stalled stderr pipe must not block the reader and the CLR thread too
+    lock.unlock();
+    fprintf(stderr, "debugger: no debugger attached within %llu s; exiting\n", (unsigned long long)(timeoutMs / 1000));
+    fflush(stderr);
+    _exit(1);
+}
+
 } // namespace
 
 //--// transport entry points
@@ -920,6 +964,13 @@ bool PosixDebugger_Start(bool waitForDebugger)
     s_started = true;
     s_reader = std::thread(ReaderMain);
 
+    // main.cpp has checked it: 1 to 86400 seconds, with --wait-for-debugger
+    const char *attachTimeout = getenv("NANOCLR_DEBUG_ATTACH_TIMEOUT");
+    if (attachTimeout != nullptr && *attachTimeout != '\0')
+    {
+        s_watchdog = std::thread(WatchdogMain, (uint64_t)strtoul(attachTimeout, nullptr, 10) * 1000);
+    }
+
     printf("Debugger listening on %s%s\n", spec, hasTokenFile ? " (token required)" : "");
     fflush(stdout);
     return true;
@@ -958,6 +1009,11 @@ void PosixDebugger_Stop()
     if (s_reader.joinable())
     {
         s_reader.join();
+    }
+
+    if (s_watchdog.joinable())
+    {
+        s_watchdog.join();
     }
 
     if (s_clientFd >= 0)
@@ -1100,6 +1156,9 @@ void PosixDebugger_ProcessQueue()
         {
             CountAuthentication(WP_Auth_IsAuthenticated());
         }
+
+        const bool released = (before & CLR_RT_ExecutionEngine::c_fDebugger_Stopped) != 0 && CLR_EE_DBG_IS_NOT(Stopped);
+        MarkAttached(msg.m_header.m_cmd, request, released);
     }
 }
 

@@ -316,6 +316,13 @@ IPv4 addresses exposed by the managed snapshot.
     Unix-socket session, whose file mode already decides who connects.
   - `--wait-for-debugger` stops before the assemblies load, until a debugger resumes the program. A client that
     connects and leaves before then doesn't start it.
+  - `--debug-attach-timeout SECONDS` (1 to 86400, with `--wait-for-debugger`) ends the run with exit code 1 and a
+    `debugger: no debugger attached within N s; exiting` line on stderr if no debugger has attached by then. A
+    debugger has attached once its session is authenticated (with a token file) and it has sent a command other
+    than Ping, or released the held program (a Ping without the stop flag does that when no token is required): a
+    probe that only pings to look, or a client with a wrong token, doesn't count. Once one has, the timer is
+    gone for the rest of the run. The program hasn't started, so nothing of it is interrupted. For tools that start
+    a run for a debugger that may never come (QCLR's `qclr-run --debug`).
   - `--debug-after-exit` keeps serving the debugger after the program ends.
   - `--deploy-size MiB` (1 to 256, default 16) sizes the deployment region below.
 - **Transport** (`WireProtocol_HAL_Interface.cpp`):
@@ -367,6 +374,23 @@ IPv4 addresses exposed by the managed snapshot.
   64 per stop) that `Monitor_ReadMemory` serves under the same rule; hosts read strings of 128 bytes or more that
   way. The stock nf-debugger then copies the text into a 128-byte buffer and fails, so long strings need a fixed
   host (QCLR's extension, step 5).
+- **Stepping** (QCLR task 0014).
+  - No IL inlining while the debugger has set `SourceLevelDebugging` (`CLR_RT_StackFrame::PushInline`), in every
+    build with `NANOCLR_ENABLE_SOURCELEVELDEBUGGING`; without a debugger nothing changes, as a .NET Debug build
+    doesn't inline either. An inlined call shares its caller's `CLR_RT_StackFrame` (`m_depth` goes up by one and the
+    callee's state is swapped in), and the stepper can't follow that:
+    - `PopInline` calls `Breakpoint_StackFrame_Pop(this)` with the outer frame, so the pop is checked against the
+      outer frame's caller. For an inlined call in `Main` that caller has no `Prev()`, and a step out of the inlined
+      method, or over its last line, never stops; deeper down it stops, but reports the outer frame's caller (method
+      and IP) while the thread is still in the outer frame.
+    - `Debugging_Thread_Stack` lists the inlined method as an entry of its own, but marks it only when
+      `NANOCLR_APPDOMAINS` sends frame flags, so a debugger can't tell which entries are inlined and step around it.
+
+    Frames inlined before a debugger attached unwind as before, so a debugger that attaches to a running program
+    can still meet one until it returns. nanoCLR inlines a call only when the caller's evaluation stack has room, so
+    a test must make the call from a small frame (`nf_debug_test.py`'s `SumOf`).
+  - `Debugging_Info_SetJMC` for an assembly or a type now marks the type's static methods too. It counted
+    `staticFieldsCount` in their place, so `Main` and other static methods stayed outside Just My Code.
 - **Device identity.** On QNX the target is `QCLR-QNX`, the platform `QNX-x86_64` or `QNX-aarch64`, and TargetInfo
   adds `uname`. Managed code sees the same names (`SystemInfo`), so they differ between ON and OFF builds.
 - **Unix socket.** The directory must belong to the user and be writable by it only. Every directory and symbolic

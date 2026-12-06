@@ -301,6 +301,14 @@ bool CLR_RT_StackFrame::PushInline(
 {
     const CLR_RECORD_METHODDEF *md = calleeInst.target;
 
+#if defined(NANOCLR_ENABLE_SOURCELEVELDEBUGGING)
+    // steppers can't follow an inlined frame (targets/posix/README.md, "Stepping")
+    if (CLR_EE_DBG_IS(SourceLevelDebugging))
+    {
+        return false;
+    }
+#endif
+
     if ((m_inlineFrame != nullptr) || // We can only support one inline at a time per stack call
         (m_evalStackEnd - evalPos) <= (md->argumentsCount + md->localsCount + md->lengthEvalStack +
                                        2) || // We must have enough space on the current stack for the inline method
