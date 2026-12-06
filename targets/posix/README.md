@@ -391,6 +391,10 @@ IPv4 addresses exposed by the managed snapshot.
     a test must make the call from a small frame (`nf_debug_test.py`'s `SumOf`).
   - `Debugging_Info_SetJMC` for an assembly or a type now marks the type's static methods too. It counted
     `staticFieldsCount` in their place, so `Main` and other static methods stayed outside Just My Code.
+  - A Just My Code step (`c_STEP_JMC` with `c_STEP_OUT`) that reaches an exception handler checks the handler's frame,
+    where it stops (`Breakpoint_StackFrame_Pop` with `stepEH`). It checked that frame's caller: the wrong method,
+    and for a handler in a thread's outermost frame (a `catch` in `Main`) the stack list's head, not a frame, whose
+    `m_call` read crashed the runner (SIGSEGV).
 - **Device identity.** On QNX the target is `QCLR-QNX`, the platform `QNX-x86_64` or `QNX-aarch64`, and TargetInfo
   adds `uname`. Managed code sees the same names (`SystemInfo`), so they differ between ON and OFF builds.
 - **Unix socket.** The directory must belong to the user and be writable by it only. Every directory and symbolic

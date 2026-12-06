@@ -4750,7 +4750,9 @@ void CLR_RT_ExecutionEngine::Breakpoint_StackFrame_Pop(CLR_RT_StackFrame *stack,
 
                     if (def.m_flags & CLR_DBG_Commands::Debugging_Execution_BreakpointDef::c_STEP_JMC)
                     {
-                        fStop = (depth <= def.m_depth) && caller->m_call.DebuggingInfo().IsJMC();
+                        // the frame the step stops in: the handler's own for stepEH (the outermost frame's caller is
+                        // the list head, not a frame)
+                        fStop = (depth <= def.m_depth) && (stepEH ? stack : caller)->m_call.DebuggingInfo().IsJMC();
                     }
                     else
                     {
