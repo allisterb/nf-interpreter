@@ -91,3 +91,21 @@ HRESULT Library_QClr_Device_QClr_Device_GcPolicy::NativeGetStats___STATIC__VOID_
 
     NANOCLR_NOCLEANUP();
 }
+
+HRESULT Library_QClr_Device_QClr_Device_GcPolicy::NativeGetMmu___STATIC__I4__I4(CLR_RT_StackFrame &stack)
+{
+    NANOCLR_HEADER();
+
+    const CLR_INT32 windowUs = stack.Arg0().NumericByRef().s4;
+    uint64_t span;
+    bool whole;
+
+    if (windowUs <= 0)
+    {
+        NANOCLR_SET_AND_LEAVE(CLR_E_OUT_OF_RANGE);
+    }
+
+    stack.SetResult_I4((CLR_INT32)GcStats_Mmu((uint64_t)windowUs * 1000, span, whole));
+
+    NANOCLR_NOCLEANUP();
+}

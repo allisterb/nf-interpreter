@@ -13,6 +13,7 @@
 static const CLR_RT_MethodHandler method_lookup[] =
 {
     Library_QClr_Device_QClr_Device_GcPolicy::EndNoGcRegion___STATIC__BOOLEAN,
+    Library_QClr_Device_QClr_Device_GcPolicy::NativeGetMmu___STATIC__I4__I4,
     Library_QClr_Device_QClr_Device_GcPolicy::NativeGetProfile___STATIC__I4,
     Library_QClr_Device_QClr_Device_GcPolicy::NativeGetStats___STATIC__VOID__SZARRAY_I8,
     Library_QClr_Device_QClr_Device_GcPolicy::NativeSetProfile___STATIC__VOID__I4,
@@ -25,7 +26,7 @@ static const CLR_RT_MethodHandler method_lookup[] =
 const CLR_RT_NativeAssemblyData g_CLR_AssemblyNative_QClr_Device =
 {
     "QClr.Device",
-    0xF53FC5BA,
+    0x992B0466,
     method_lookup,
     ARRAYSIZE(method_lookup)
 };

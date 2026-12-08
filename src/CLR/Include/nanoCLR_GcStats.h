@@ -39,6 +39,14 @@ enum GcStatsIndex
     GcStatsIndex_HeapBytes,
     GcStatsIndex_FreeBytes,
     GcStatsIndex_AllocatedBytes,
+    GcStatsIndex_CyclesMeasured,          // incremental cycles swept since the last reset: the feasibility sample
+    GcStatsIndex_LastCycleLiveBytes,      // in use after the sweep, less what the cycle allocated (sweep included)
+    GcStatsIndex_LastCycleAllocatedBytes, // allocated while marking, plus sweep-time allocation from unswept clusters
+    GcStatsIndex_MaxCycleLiveBytes,
+    GcStatsIndex_MaxCycleAllocatedBytes,
+    GcStatsIndex_PauseLogMicroseconds, // time the pause log covers (the MMU's interval)
+    GcStatsIndex_PauseLogPauses,       // pauses kept in it
+    GcStatsIndex_PauseLogDropped,      // pauses overwritten since the last reset
     GcStatsIndex_Count
 };
 
@@ -56,11 +64,12 @@ class GcStatsScope
 };
 
 // A point where a thread waits for whatever GC work runs there: one pause, from the first unit's start to the scope's
-// end, recorded only if work ran. Cheap when none does (no clock read).
+// end, recorded only if work ran. Cheap when none does (no clock read). An idle pause (work run while no thread was
+// ready) counts in the pause totals but not in the pause log, so it lowers no mutator utilization.
 class GcStatsPauseScope
 {
   public:
-    GcStatsPauseScope();
+    explicit GcStatsPauseScope(bool idle = false);
     ~GcStatsPauseScope();
 
   private:
@@ -69,8 +78,17 @@ class GcStatsPauseScope
 
 // Fills values[0..count) in GcStatsIndex order (count is clamped to GcStatsIndex_Count).
 void GcStats_Get(CLR_INT64 *values, CLR_UINT32 count);
-// Last, max and total pause back to 0.
+// Last, max and total pause back to 0; the pause log and the cycle maxima start again.
 void GcStats_ResetPauses();
+// Minimum mutator utilization (Cheng & Blelloch): the least fraction of any window of windowNs not spent in a logged
+// pause, in parts per million. With NANOCLR_GC_MMU=1 (or NANOCLR_GC_MMU_REPORT=1), windows of 1, 2, 5, 10, 20, 50, 100,
+// 200, 500 and 1,000 ms are tracked as pauses arrive, over the whole interval since the last reset; any other window,
+// or any window without tracking, is computed from the pauses still in the log, over the log's interval. A window
+// longer than the interval is cut to it. spanNs gets the interval's length; whole is true when no pause the result
+// needed had been overwritten.
+CLR_UINT32 GcStats_Mmu(uint64_t windowNs, uint64_t &spanNs, bool &whole);
+// NANOCLR_GC_MMU_REPORT=1: prints "[MMU]" lines for windows of 1 ms to 1 s and a "[GCF]" feasibility line.
+void GcStats_Report();
 uint64_t GcStats_WorkUnits();
 // Blocks handed out by the allocator since startup.
 uint64_t GcStats_AllocatedBlocks();
@@ -78,20 +96,35 @@ void GcStats_OnExtracted(CLR_UINT32 length);
 void GcStats_OnCycleCompleted();
 // An incremental cycle is being discarded: counted, and its bitmap clearing is part of an enclosing pause.
 void GcStats_OnCycleAborted();
+// Feasibility (Robertz & Henriksson, LCTES 2003, Theorem 1: a cycle may allocate at most (heap - live) / 2): a cycle
+// starts, and its sweep ended with usedBytes in use, reusedBytes of its allocation during the sweep taken from clusters
+// already swept. Its final pause is GcStats_OnCycleCompleted.
+void GcStats_OnCycleStarted();
+void GcStats_OnCycleSwept(CLR_UINT32 usedBytes, CLR_UINT32 reusedBytes);
 
-#define NANOCLR_GC_STATS_SCOPE(kind)          GcStatsScope gcStatsScope_(GcStatsKind::kind);
-#define NANOCLR_GC_STATS_PAUSE()              GcStatsPauseScope gcStatsPause_;
-#define NANOCLR_GC_STATS_ON_EXTRACTED(length) GcStats_OnExtracted(length);
-#define NANOCLR_GC_STATS_ON_CYCLE_COMPLETED() GcStats_OnCycleCompleted();
-#define NANOCLR_GC_STATS_ON_CYCLE_ABORTED()   GcStats_OnCycleAborted();
+#define NANOCLR_GC_STATS_SCOPE(kind)                  GcStatsScope gcStatsScope_(GcStatsKind::kind);
+#define NANOCLR_GC_STATS_PAUSE()                      GcStatsPauseScope gcStatsPause_;
+#define NANOCLR_GC_STATS_IDLE_PAUSE()                 GcStatsPauseScope gcStatsPause_(true);
+#define NANOCLR_GC_STATS_ON_EXTRACTED(length)         GcStats_OnExtracted(length);
+#define NANOCLR_GC_STATS_ON_CYCLE_COMPLETED()         GcStats_OnCycleCompleted();
+#define NANOCLR_GC_STATS_ON_CYCLE_ABORTED()           GcStats_OnCycleAborted();
+#define NANOCLR_GC_STATS_ON_CYCLE_STARTED()           GcStats_OnCycleStarted();
+#define NANOCLR_GC_STATS_ON_CYCLE_SWEPT(used, reused) GcStats_OnCycleSwept(used, reused);
+#define NANOCLR_GC_STATS_RESET()                      GcStats_ResetPauses();
+#define NANOCLR_GC_STATS_REPORT()                     GcStats_Report();
 
 #else
 
 #define NANOCLR_GC_STATS_SCOPE(kind)
 #define NANOCLR_GC_STATS_PAUSE()
+#define NANOCLR_GC_STATS_IDLE_PAUSE()
 #define NANOCLR_GC_STATS_ON_EXTRACTED(length)
 #define NANOCLR_GC_STATS_ON_CYCLE_COMPLETED()
 #define NANOCLR_GC_STATS_ON_CYCLE_ABORTED()
+#define NANOCLR_GC_STATS_ON_CYCLE_STARTED()
+#define NANOCLR_GC_STATS_ON_CYCLE_SWEPT(used, reused)
+#define NANOCLR_GC_STATS_RESET()
+#define NANOCLR_GC_STATS_REPORT()
 
 #endif // NANOCLR_GC_NOGC_REGION
 

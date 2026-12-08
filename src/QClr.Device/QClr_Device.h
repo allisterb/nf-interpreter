@@ -30,6 +30,7 @@ struct Library_QClr_Device_QClr_Device_GcPolicy
     NANOCLR_NATIVE_DECLARE(NativeGetProfile___STATIC__I4);
     NANOCLR_NATIVE_DECLARE(NativeSetProfile___STATIC__VOID__I4);
     NANOCLR_NATIVE_DECLARE(NativeGetStats___STATIC__VOID__SZARRAY_I8);
+    NANOCLR_NATIVE_DECLARE(NativeGetMmu___STATIC__I4__I4);
 
     //--//
 };
@@ -60,6 +61,22 @@ struct Library_QClr_Device_QClr_Device_GcStats
     static const int FIELD__FreeBytes = 11;
     // renamed backing field '<AllocatedBytes>k__BackingField'
     static const int FIELD__AllocatedBytes = 12;
+    // renamed backing field '<CyclesMeasured>k__BackingField'
+    static const int FIELD__CyclesMeasured = 13;
+    // renamed backing field '<LastCycleLiveBytes>k__BackingField'
+    static const int FIELD__LastCycleLiveBytes = 14;
+    // renamed backing field '<LastCycleAllocatedBytes>k__BackingField'
+    static const int FIELD__LastCycleAllocatedBytes = 15;
+    // renamed backing field '<MaxCycleLiveBytes>k__BackingField'
+    static const int FIELD__MaxCycleLiveBytes = 16;
+    // renamed backing field '<MaxCycleAllocatedBytes>k__BackingField'
+    static const int FIELD__MaxCycleAllocatedBytes = 17;
+    // renamed backing field '<PauseLogMicroseconds>k__BackingField'
+    static const int FIELD__PauseLogMicroseconds = 18;
+    // renamed backing field '<PauseLogPauses>k__BackingField'
+    static const int FIELD__PauseLogPauses = 19;
+    // renamed backing field '<PauseLogDropped>k__BackingField'
+    static const int FIELD__PauseLogDropped = 20;
 
     //--//
 };

@@ -800,6 +800,7 @@ void StartCycle()
     s_cycle = {};
     s_cycle.startNs = NowNs();
     s_cycleCount++;
+    NANOCLR_GC_STATS_ON_CYCLE_STARTED()
 
     s_greyCount = 0;
     s_partialArray = nullptr;
@@ -2041,6 +2042,7 @@ void EndSweep()
     gc.m_freeBytes = (CLR_UINT32)((s_sweptFreeBlocks - s_sweptReused) * c_slotSize);
     s_cycle.usedBytes = gc.m_totalBytes - gc.m_freeBytes;
     s_allocatedAtFreeCount = s_allocatedSinceGc;
+    NANOCLR_GC_STATS_ON_CYCLE_SWEPT(s_cycle.usedBytes, (CLR_UINT32)(s_sweptReused * c_slotSize))
 
     QueueReport();
 }
@@ -2808,7 +2810,7 @@ bool GcIncremental_OnIdle(CLR_INT64 timeout)
         }
 
         {
-            NANOCLR_GC_STATS_PAUSE()
+            NANOCLR_GC_STATS_IDLE_PAUSE()
             QuantumWork();
         }
 
@@ -3120,6 +3122,14 @@ void GcIncremental_OnSwept()
         // A header sweep leaves the cycle bitmaps as they were; the bitmap sweep clears them cluster by cluster.
         ClearCycleBitmaps();
         s_cycle.sweepEndNs = s_cycle.sweptNs;
+    }
+
+    // The sweep ran in the pause: its free count is complete (ApplySweptFree applies it next).
+    if (s_sweptFreeReady)
+    {
+        const size_t sweptFree = s_sweptFreeBlocks * c_slotSize;
+        const size_t total = TotalBytes();
+        NANOCLR_GC_STATS_ON_CYCLE_SWEPT((CLR_UINT32)(total > sweptFree ? total - sweptFree : 0), 0)
     }
 
     s_cycle.pauseEndNs = NowNs();

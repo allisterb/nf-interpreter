@@ -646,7 +646,12 @@ extern "C" void ClrStartup(CLR_SETTINGS params)
                 fflush(stdout);
 #endif
 
+                // the run's pause statistics start here: not at process start, and afresh after a soft reboot
+                NANOCLR_GC_STATS_RESET()
                 hr = g_CLR_RT_ExecutionEngine.Execute(NULL, params.MaxContextSwitches);
+
+                // NANOCLR_GC_MMU_REPORT=1: the run's mutator utilization and GC feasibility
+                NANOCLR_GC_STATS_REPORT()
 
 #if !defined(BUILD_RTM)
                 CLR_Debug::Printf("Done.\r\n");
