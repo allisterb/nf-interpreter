@@ -10,6 +10,10 @@
 #include <stdlib.h>
 #include <time.h>
 
+#if defined(__QNX__)
+#include <sys/trace.h>
+#endif
+
 namespace
 {
 
@@ -76,6 +80,40 @@ bool EnvOn(const char *name)
 // NANOCLR_GC_MMU=1 (or the exit report): track the windows' MMU as pauses arrive. Off, a pause only appends to the log:
 // the tracking's work per pause tipped the 40 MiB probe, which runs near the edge of aborting cycles, into more aborts.
 const bool s_mmuTracking = EnvOn("NANOCLR_GC_MMU") || EnvOn("NANOCLR_GC_MMU_REPORT");
+
+// NANOCLR_GC_TRACE=1 (QNX): each pause's start and end go into the kernel trace as user events, to show next to the
+// kernel's scheduling in Momentics System Profiler. Inserting events needs no PROCMGR_AID_TRACE; they are recorded only
+// while a logger (tracelogger) runs. Start: trace_logi, code c_traceGcStart. End: trace_logf, code c_traceGcEnd,
+// "gc pause <us> us" (" idle" when no thread was ready).
+#if defined(__QNX__)
+const bool s_gcTrace = EnvOn("NANOCLR_GC_TRACE");
+const int c_traceGcStart = 960;
+const int c_traceGcEnd = 961;
+
+void TraceStart()
+{
+    if (s_gcTrace)
+    {
+        trace_logi(c_traceGcStart, 0, 0);
+    }
+}
+
+void TraceEnd(uint64_t elapsedNs, bool idle)
+{
+    if (s_gcTrace)
+    {
+        trace_logf(c_traceGcEnd, "gc pause %llu us%s", (unsigned long long)(elapsedNs / 1000), idle ? " idle" : "");
+    }
+}
+#else
+void TraceStart()
+{
+}
+
+void TraceEnd(uint64_t, bool)
+{
+}
+#endif
 
 uint64_t s_cycleAllocatedAtStart; // s_allocatedBlocks when the cycle being measured started
 uint64_t s_cycleMarkAllocated;    // blocks it allocated up to its final pause
@@ -221,6 +259,8 @@ void RecordPause(uint64_t start, uint64_t end, bool idle)
         s_maxPauseNs = elapsed;
     }
 
+    TraceEnd(elapsed, idle);
+
     if (idle)
     {
         return;
@@ -289,6 +329,7 @@ void NoteWorkStart(uint64_t now)
     if (s_pauseDepth != 0 && s_pauseStartNs == 0)
     {
         s_pauseStartNs = now;
+        TraceStart();
     }
 }
 
@@ -300,6 +341,12 @@ GcStatsScope::GcStatsScope(GcStatsKind kind) : m_startNs(0), m_kind(kind), m_out
     {
         m_startNs = NowNs();
         NoteWorkStart(m_startNs);
+
+        // A unit outside any pause scope is its own pause.
+        if (s_pauseDepth == 0)
+        {
+            TraceStart();
+        }
     }
 }
 

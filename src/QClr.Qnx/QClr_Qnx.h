@@ -27,6 +27,41 @@ typedef enum __nfpack GpioPinMode
     GpioPinMode_Output = 3,
 } GpioPinMode;
 
+typedef enum __nfpack QnxSchedulingPolicy
+{
+    QnxSchedulingPolicy_Fifo = 1,
+    QnxSchedulingPolicy_RoundRobin = 2,
+    QnxSchedulingPolicy_Other = 3,
+    QnxSchedulingPolicy_Sporadic = 4,
+} QnxSchedulingPolicy;
+
+typedef enum __nfpack QnxThreadState
+{
+    QnxThreadState_Dead = 0,
+    QnxThreadState_Running = 1,
+    QnxThreadState_Ready = 2,
+    QnxThreadState_Stopped = 3,
+    QnxThreadState_Send = 4,
+    QnxThreadState_Receive = 5,
+    QnxThreadState_Reply = 6,
+    QnxThreadState_MqSend = 7,
+    QnxThreadState_MqReceive = 8,
+    QnxThreadState_WaitPage = 9,
+    QnxThreadState_SigSuspend = 10,
+    QnxThreadState_SigWaitInfo = 11,
+    QnxThreadState_NanoSleep = 12,
+    QnxThreadState_Mutex = 13,
+    QnxThreadState_CondVar = 14,
+    QnxThreadState_Join = 15,
+    QnxThreadState_Interrupt = 16,
+    QnxThreadState_Semaphore = 17,
+    QnxThreadState_WaitContext = 18,
+    QnxThreadState_RwLockRead = 19,
+    QnxThreadState_RwLockWrite = 20,
+    QnxThreadState_Barrier = 21,
+    QnxThreadState_Pipe = 22,
+} QnxThreadState;
+
 struct Library_QClr_Qnx_QClr_Qnx_Pulse
 {
     // renamed backing field '<Code>k__BackingField'
@@ -153,6 +188,15 @@ struct Library_QClr_Qnx_QClr_Qnx_NativeDevices
     //--//
 };
 
+struct Library_QClr_Qnx_QClr_Qnx_NativeDiagnostics
+{
+    NANOCLR_NATIVE_DECLARE(Process___STATIC__I4__SZARRAY_I8);
+    NANOCLR_NATIVE_DECLARE(Threads___STATIC__I4__SZARRAY_I8);
+    NANOCLR_NATIVE_DECLARE(ThreadName___STATIC__STRING__I4);
+
+    //--//
+};
+
 struct Library_QClr_Qnx_QClr_Qnx_NativeIpc
 {
     NANOCLR_NATIVE_DECLARE(ChannelCreate___STATIC__I4__STRING__I4__SZARRAY_I4);
@@ -169,6 +213,52 @@ struct Library_QClr_Qnx_QClr_Qnx_NativeIpc
     NANOCLR_NATIVE_DECLARE(NowNanoseconds___STATIC__I8);
     NANOCLR_NATIVE_DECLARE(GetStats___STATIC__VOID__SZARRAY_I8);
     NANOCLR_NATIVE_DECLARE(TestPost___STATIC__I4__I4__I4__I4__I4);
+
+    //--//
+};
+
+struct Library_QClr_Qnx_QClr_Qnx_ThreadSnapshot
+{
+    // renamed backing field '<Id>k__BackingField'
+    static const int FIELD__Id = 1;
+    // renamed backing field '<Name>k__BackingField'
+    static const int FIELD__Name = 2;
+    // renamed backing field '<State>k__BackingField'
+    static const int FIELD__State = 3;
+    // renamed backing field '<Priority>k__BackingField'
+    static const int FIELD__Priority = 4;
+    // renamed backing field '<BasePriority>k__BackingField'
+    static const int FIELD__BasePriority = 5;
+    // renamed backing field '<Policy>k__BackingField'
+    static const int FIELD__Policy = 6;
+    // renamed backing field '<LastCpu>k__BackingField'
+    static const int FIELD__LastCpu = 7;
+    // renamed backing field '<CpuNanoseconds>k__BackingField'
+    static const int FIELD__CpuNanoseconds = 8;
+    // renamed backing field '<StartNanoseconds>k__BackingField'
+    static const int FIELD__StartNanoseconds = 9;
+
+    //--//
+};
+
+struct Library_QClr_Qnx_QClr_Qnx_ProcessSnapshot
+{
+    // renamed backing field '<ProcessId>k__BackingField'
+    static const int FIELD__ProcessId = 1;
+    // renamed backing field '<ClockPeriodNanoseconds>k__BackingField'
+    static const int FIELD__ClockPeriodNanoseconds = 2;
+    // renamed backing field '<UserNanoseconds>k__BackingField'
+    static const int FIELD__UserNanoseconds = 3;
+    // renamed backing field '<SystemNanoseconds>k__BackingField'
+    static const int FIELD__SystemNanoseconds = 4;
+    // renamed backing field '<PrivateMemoryBytes>k__BackingField'
+    static const int FIELD__PrivateMemoryBytes = 5;
+    // renamed backing field '<CallingThreadId>k__BackingField'
+    static const int FIELD__CallingThreadId = 6;
+    // renamed backing field '<TimestampNanoseconds>k__BackingField'
+    static const int FIELD__TimestampNanoseconds = 7;
+    // renamed backing field '<Threads>k__BackingField'
+    static const int FIELD__Threads = 8;
 
     //--//
 };

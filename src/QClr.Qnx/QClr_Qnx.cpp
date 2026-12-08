@@ -21,6 +21,9 @@ static const CLR_RT_MethodHandler method_lookup[] =
     Library_QClr_Qnx_QClr_Qnx_NativeDevices::I2cOpen___STATIC__I4__STRING,
     Library_QClr_Qnx_QClr_Qnx_NativeDevices::I2cSetBusSpeed___STATIC__I4__I4__I4,
     Library_QClr_Qnx_QClr_Qnx_NativeDevices::I2cTransfer___STATIC__I4__I4__I4__SZARRAY_U1__I4__SZARRAY_U1__I4,
+    Library_QClr_Qnx_QClr_Qnx_NativeDiagnostics::Process___STATIC__I4__SZARRAY_I8,
+    Library_QClr_Qnx_QClr_Qnx_NativeDiagnostics::ThreadName___STATIC__STRING__I4,
+    Library_QClr_Qnx_QClr_Qnx_NativeDiagnostics::Threads___STATIC__I4__SZARRAY_I8,
     Library_QClr_Qnx_QClr_Qnx_NativeIpc::ChannelClose___STATIC__VOID__I4,
     Library_QClr_Qnx_QClr_Qnx_NativeIpc::ChannelCreate___STATIC__I4__STRING__I4__SZARRAY_I4,
     Library_QClr_Qnx_QClr_Qnx_NativeIpc::ConnectChannel___STATIC__I4__I4__I4,
@@ -40,7 +43,7 @@ static const CLR_RT_MethodHandler method_lookup[] =
 const CLR_RT_NativeAssemblyData g_CLR_AssemblyNative_QClr_Qnx =
 {
     "QClr.Qnx",
-    0x155FDD52,
+    0x3083CB8A,
     method_lookup,
     ARRAYSIZE(method_lookup)
 };

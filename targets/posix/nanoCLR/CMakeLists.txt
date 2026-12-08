@@ -407,6 +407,7 @@ if(NANO_POSIX_QNX_IPC AND CMAKE_SYSTEM_NAME STREQUAL "QNX")
         ${REPO_ROOT}/src/QClr.Qnx/QClr_Qnx.cpp
         ${REPO_ROOT}/src/QClr.Qnx/QClr_Qnx_QClr_Qnx_NativeIpc.cpp
         ${REPO_ROOT}/src/QClr.Qnx/QClr_Qnx_QClr_Qnx_NativeDevices.cpp
+        ${REPO_ROOT}/src/QClr.Qnx/QClr_Qnx_QClr_Qnx_NativeDiagnostics.cpp
     )
     target_include_directories(nanoFramework.nanoCLR PRIVATE ${REPO_ROOT}/src/QClr.Qnx ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(nanoFramework.nanoCLR PRIVATE NANOCLR_QNX_IPC)
